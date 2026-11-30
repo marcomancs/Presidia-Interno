@@ -22,7 +22,7 @@
 		</data>
 		<key>Resources/base_library.zip</key>
 		<data>
-		Z6Evx0bm418jWFyP+SDkhZQxKSg=
+		gTqYu5SErhtZARyCdV5hrhrEJzA=
 		</data>
 		<key>Resources/certifi/cacert.pem</key>
 		<data>
@@ -168,6 +168,10 @@
 		<data>
 		3h36M88fA5LMnnbeCFInLtZ4ovY=
 		</data>
+		<key>Resources/web/DESIGN.md</key>
+		<data>
+		jDzvf2FgTqZedsvu2Yyc0caMCqw=
+		</data>
 		<key>Resources/web/Logo_stone.png</key>
 		<data>
 		bLe83K4e1yU5vQ6MZmhtX/Hk29U=
@@ -178,11 +182,23 @@
 		</data>
 		<key>Resources/web/app.js</key>
 		<data>
-		ONLQPgAQoNuX64dmEHh3WZ+Q2DM=
+		KZ6nZRZZtyYvEbTXfxmrtFFf6BY=
+		</data>
+		<key>Resources/web/catalogo.html</key>
+		<data>
+		Usd2tDUf/hD+NJKVdnVH638A4Uw=
 		</data>
 		<key>Resources/web/index.html</key>
 		<data>
-		EC34cc3JzAG25zHHq1rN3VOW8BU=
+		E3EqFFvMdl5GAKHAanxl9NUtvRA=
+		</data>
+		<key>Resources/web/presidia-ui.css</key>
+		<data>
+		6tuws1uSeNpwjcaq2ALEWOQH8/c=
+		</data>
+		<key>Resources/web/presidia-ui.js</key>
+		<data>
+		54c5zDedPVgrL0lLEBnekBHkDM0=
 		</data>
 		<key>Resources/web/splash.html</key>
 		<data>
@@ -194,7 +210,7 @@
 		</data>
 		<key>Resources/web/style.css</key>
 		<data>
-		7b809J893N/T3bcJERhiw+C2z0A=
+		VEjaimiGKFAN48TFtrhBtqZn6bI=
 		</data>
 		<key>Resources/webview/js/api.js</key>
 		<data>
@@ -1306,7 +1322,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			00kkw+bJ6GGK9hvO/A8O2Dl+6K+R49DDRj2LysXxGN0=
+			/Gzz5ZNPhypO6yQsyBUuIEHZpYI07S1Fq8TFM1En5mU=
 			</data>
 		</dict>
 		<key>Resources/certifi/cacert.pem</key>
@@ -1696,6 +1712,13 @@
 			71rWmpx8mz/JHQyTqsoHlDq5y+7PD4uGhp6cpM0lKsk=
 			</data>
 		</dict>
+		<key>Resources/web/DESIGN.md</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			MwM50cmxxAGV7omDz0p2SYc9yG8qXBlgsNZc35nGn1Q=
+			</data>
+		</dict>
 		<key>Resources/web/Logo_stone.png</key>
 		<dict>
 			<key>hash2</key>
@@ -1714,14 +1737,35 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			W0nv32cDry38ppKOCN7DWSWOAyUULf4C1F/9ybSbWr4=
+			YitzBkfFgy8OrpcRD4j5ZUAHj/iGVO78iDl4kz+wGYA=
+			</data>
+		</dict>
+		<key>Resources/web/catalogo.html</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			9vfwG5WYfNg4PjW4qMOhJBQVNspCNQfqO07qgmIcyK4=
 			</data>
 		</dict>
 		<key>Resources/web/index.html</key>
 		<dict>
 			<key>hash2</key>
 			<data>
-			85yUpRmlPzg00ZnEICtjedNU9BqkuWXk759gjEoWtC8=
+			Z2jfJ5HM+wO7DK8FEzX/L3sZM2LMEY8DLU2HOVvHZMc=
+			</data>
+		</dict>
+		<key>Resources/web/presidia-ui.css</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			f0H2iw/V9cJ5lOKLthkYGiMkiVpatWXoVwUrlK0bvP4=
+			</data>
+		</dict>
+		<key>Resources/web/presidia-ui.js</key>
+		<dict>
+			<key>hash2</key>
+			<data>
+			C/Rw8Va1GixLgI8klqGcz+cxZqog93/byy838YshEC0=
 			</data>
 		</dict>
 		<key>Resources/web/splash.html</key>
@@ -1742,7 +1786,7 @@
 		<dict>
 			<key>hash2</key>
 			<data>
-			dOz1fhVgwZH4bCJPQhUJaFEWbslqvYm+GvbsonASXXQ=
+			4s0NL40q5qScTr/2As2RTaEKYpXkjtB+RdFaTx5xVUw=
 			</data>
 		</dict>
 		<key>Resources/webview/js/api.js</key>

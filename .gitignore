@@ -1,0 +1,12 @@
+# File di sistema (causano errori nei pull tra Mac e Windows)
+.DS_Store
+**/.DS_Store
+Thumbs.db
+desktop.ini
+
+# DATI CLIENTI: mai nel repo
+**/Supporto Presidia/03_Cartella clienti/
+
+# Zip pesanti / backup
+*.bak
+*.part

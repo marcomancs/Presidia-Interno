@@ -23,6 +23,9 @@ const App = (() => {
     search:       `<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>`,
     chevron_down: `<polyline points="6 9 12 15 18 9"/>`,
     star:         `<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>`,
+    tool:         `<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>`,
+    flask:        `<path d="M9 3h6"/><path d="M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2.2h12.4a1.5 1.5 0 0 0 1.3-2.2L14 9V3"/><path d="M7.5 15h9"/>`,
+    layers:       `<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>`,
     plus:         `<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>`,
     download:     `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>`,
   };
@@ -301,10 +304,13 @@ const App = (() => {
     const nextDepth = _VIEW_DEPTH[name] ?? 0;
     const goingDeeper = nextDepth > prevDepth;
 
-    // Nascondi tutte le view
-    document.querySelectorAll('.view').forEach(v => {
-      v.classList.remove('active', 'from-left', 'from-right');
-    });
+    // Capitolo → capitolo: la vista resta attiva (niente doppia dissolvenza)
+    const _stessa = (name === state.view && name === 'form');
+    if (!_stessa) {
+      document.querySelectorAll('.view').forEach(v => {
+        v.classList.remove('active', 'from-left', 'from-right');
+      });
+    }
 
     // Aggiorna breadcrumb
     const bc = document.getElementById('breadcrumb');
@@ -320,8 +326,7 @@ const App = (() => {
       if (name === 'form') {
         bcSep2.style.display = 'inline';
         bcChapter.style.display = 'inline';
-        const chapters = { '1': 'Anagrafica Azienda', '2': 'Val. Generale Rischi' };
-        bcChapter.textContent = chapters[state.currentChapter] || `Capitolo ${state.currentChapter}`;
+        bcChapter.textContent = _titoloCapitolo(state.currentChapter);
       } else {
         bcSep2.style.display = 'none';
         bcChapter.style.display = 'none';
@@ -334,7 +339,7 @@ const App = (() => {
 
     state.view = name;
     const el = document.getElementById(`view-${name}`);
-    if (el) {
+    if (el && !_stessa) {
       // Direzione animazione: avanti=da destra, indietro=da sinistra
       el.classList.add(goingDeeper ? 'from-right' : 'from-left');
       requestAnimationFrame(() => {
@@ -596,7 +601,6 @@ const App = (() => {
     _applyHomeFilters();
   }
 
-  function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
 
   async function deleteClient(clientId) {
     if (!confirm('Rimuovere questo cliente dalla lista?\nI documenti Word già generati non verranno eliminati.')) return;
@@ -658,15 +662,19 @@ const App = (() => {
 
   /* ══ JSON dei tecnici da Drive (maschera in sovrimpressione) ══════════ */
   const DRIVE_URL = TECH_DRIVE_URL;
-  const driveSt = { clienti: null, filtro: '', ordine: 'az', recenti: 0, lettera: '', cliente: null, sedi: null, caricando: false, err: '' };
+  const driveSt = { tipo: 'DVR', clienti: null, filtro: '', ordine: 'az', recenti: 0, lettera: '', cliente: null, sedi: null, caricando: false, err: '' };
   const _MESI_IT = ['gennaio','febbraio','marzo','aprile','maggio','giugno','luglio','agosto','settembre','ottobre','novembre','dicembre'];
 
-  async function apriDrive() {
+  async function apriDrive(tipo) {
+    tipo = tipo === 'RAS' ? 'RAS' : 'DVR';
     const ov = document.getElementById('drv-ov'); if (!ov) return;
+    if (driveSt.tipo !== tipo) { driveSt.tipo = tipo; driveSt.clienti = null; driveSt.stato = null; driveSt.filtro = ''; driveSt.recenti = 0; driveSt.lettera = ''; }
+    const tt = document.getElementById('drv-title');
+    if (tt) tt.textContent = tipo === 'RAS' ? 'RAS dei condomini' : 'JSON dei tecnici';
     ov.classList.add('open'); ov.setAttribute('aria-hidden', 'false');
     driveSt.cliente = null; driveSt.sedi = null; driveSt.err = '';
     document.addEventListener('keydown', _driveKey);
-    if (!driveSt.clienti) await _driveCarica(false); else _renderDrive();
+    if (!driveSt.clienti || !driveSt.clienti.length) await _driveCarica(false); else _renderDrive();
     setTimeout(() => document.getElementById('drv-q')?.focus(), 250);
   }
   function driveChiudi() {
@@ -686,7 +694,7 @@ const App = (() => {
   let _drvTimer = null;
   async function _driveCarica(forza) {
     driveSt.caricando = !driveSt.clienti; driveSt.err = ''; _renderDrive();
-    const r = await call('drive_clienti', !!forza);
+    const r = await call('drive_clienti', !!forza, driveSt.tipo);
     if (!r || r.error) { driveSt.caricando = false; driveSt.err = r?.error || 'Impossibile leggere Drive.'; _renderDrive(); return; }
     _driveApplica(r);
   }
@@ -704,7 +712,7 @@ const App = (() => {
   }
   async function _drivePoll() {
     if (!document.getElementById('drv-ov')?.classList.contains('open')) { _drvTimer = setTimeout(_drivePoll, 2000); return; }
-    const r = await call('drive_stato');
+    const r = await call('drive_stato', driveSt.tipo);
     if (r && !r.error) _driveApplica(r);
     else _drvTimer = setTimeout(_drivePoll, 2000);
   }
@@ -734,7 +742,7 @@ const App = (() => {
     const c = (driveSt.clienti || []).find(x => x.id === i);
     if (!c) return;
     driveSt.cliente = c; driveSt.sedi = null; driveSt.err = ''; driveSt.caricando = true; _renderDrive();
-    const r = await call('drive_cartelle', c.id);
+    const r = await call('drive_cartelle', c.id, driveSt.tipo);
     driveSt.caricando = false;
     if (!r || r.error) driveSt.err = r?.error || 'Errore nella ricerca.';
     else driveSt.sedi = r.sedi;
@@ -743,7 +751,7 @@ const App = (() => {
   function driveIndietro() { driveSt.cliente = null; driveSt.sedi = null; driveSt.err = ''; _renderDrive(); }
   async function driveScarica(fid, nome) {
     showLoading('Download del JSON…');
-    let res; try { res = await call('drive_scarica', fid, nome); } finally { hideLoading(); }
+    let res; try { res = await call('drive_scarica', fid, nome, driveSt.tipo); } finally { hideLoading(); }
     if (!res || res.error) { toast(res?.error || 'Download non riuscito', 'error', 7000); return; }
     driveChiudi();
     handleJsonLoaded(res);
@@ -768,17 +776,17 @@ const App = (() => {
   function _renderDrive() {
     const b = document.getElementById('drive-body'); if (!b) return;
     const sub = document.getElementById('drv-sub');
-    if (sub) sub.textContent = driveSt.cliente ? driveSt.cliente.nome : 'Scegli il cliente e scarica il JSON caricato dal tecnico';
+    if (sub) sub.textContent = driveSt.cliente ? driveSt.cliente.nome : (driveSt.tipo === 'RAS' ? 'Scegli il condominio e scarica la checklist RAS caricata dal tecnico' : 'Scegli il cliente e scarica il JSON caricato dal tecnico');
     if (!driveSt.cliente && !driveSt.err && driveSt.stato?.attiva && !(driveSt.clienti && driveSt.clienti.length)) {
       const st = driveSt.stato, p = st.totale ? Math.round(100 * st.fatti / st.totale) : 0;
       b.innerHTML = `<div class="drv-load"><div class="drv-spin"></div>
-        <div class="drv-load-t">Preparo l'elenco dei clienti con DVR…</div>
+        <div class="drv-load-t">Preparo l'elenco dei clienti con ${driveSt.tipo}…</div>
         <div class="drv-load-s">Solo la prima volta (qualche minuto): controllo ${st.fatti}/${st.totale} clienti su Drive</div>
         <div class="drv-scan-bar" style="width:min(360px,80%)"><i style="width:${p}%"></i></div></div>`; return;
     }
     if (driveSt.caricando) {
       b.innerHTML = `<div class="drv-load"><div class="drv-spin"></div>
-        <div class="drv-load-t">${driveSt.cliente ? 'Cerco la cartella DVR di ' + _escD(driveSt.cliente.nome) + '…' : 'Leggo l\'elenco clienti da Drive…'}</div>
+        <div class="drv-load-t">${driveSt.cliente ? 'Cerco i file ' + driveSt.tipo + ' di ' + _escD(driveSt.cliente.nome) + '…' : 'Leggo l\'elenco clienti da Drive…'}</div>
         <div class="drv-load-s">Può servire qualche secondo</div></div>`; return;
     }
     if (driveSt.err) {
@@ -789,7 +797,7 @@ const App = (() => {
     const chip = (lbl, on, fn) => `<button class="drv-chip ${on ? 'on' : ''}" onclick="${fn}">${lbl}</button>`;
     b.innerHTML = `<div class="drv-tools">
         <div class="drv-search"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input id="drv-q" type="search" autocomplete="off" placeholder="Cerca cliente…" value="${_escD(driveSt.filtro)}" oninput="App.driveFiltro(this.value)"></div>
+          <input id="drv-q" type="search" autocomplete="off" placeholder="${driveSt.tipo === 'RAS' ? 'Cerca condominio…' : 'Cerca cliente…'}" value="${_escD(driveSt.filtro)}" oninput="App.driveFiltro(this.value)"></div>
         <div class="drv-sort2" id="drv-sort2">
           <button type="button" class="drv-sort2-b" onclick="App.driveSortMenu(event)">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4v16"/><path d="m3 16 4 4 4-4"/><path d="M17 20V4"/><path d="m13 8 4-4 4 4"/></svg>
@@ -826,7 +834,7 @@ const App = (() => {
       old: (a, b) => (a.ultimo || '').localeCompare(b.ultimo || '') || a.nome.localeCompare(b.nome, 'it'),
     }[driveSt.ordine];
     v = v.slice().sort(cmp);
-    if (!v.length) { l.innerHTML = `<div class="drv-empty">Nessun cliente trovato con questi filtri.</div>`; return; }
+    if (!v.length) { l.innerHTML = `<div class="drv-empty">${(driveSt.clienti || []).length ? 'Nessun cliente trovato con questi filtri.' : (driveSt.tipo === 'RAS' ? 'Nessun cliente con cartella «… RAS» su Drive (per ora). Rinomina la cartella del condominio aggiungendo RAS alla fine, poi premi Aggiorna.' : 'Nessun cliente trovato.')}</div>`; return; }
     l.innerHTML = v.slice(0, 150).map((c, i) => `<button class="drv-row" style="${noAnim ? 'animation:none' : 'animation-delay:' + Math.min(i, 14) * 22 + 'ms'}" data-id="${_escD(c.id)}" onclick="App.driveScegli(this.dataset.id)">
         <span class="drv-row-ic">${_IC_FOLDER}</span><span class="drv-row-n">${_escD(c.nome)}</span>
         ${c.ultimo ? `<span class="drv-row-d" title="Data dell'ultimo caricamento">Caricato il ${_escD(_dataIt(c.ultimo))}</span>` : ''}
@@ -845,14 +853,14 @@ const App = (() => {
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
           Apri il cliente nel browser</button></div>`;
     if (!sedi.length) {
-      h += `<div class="drv-empty"><b>Questo cliente non è gestibile dal software.</b><br>Non ha nessuna cartella DVR con un JSON.</div>`;
+      h += `<div class="drv-empty"><b>Questo cliente non è gestibile dal software.</b><br>${driveSt.tipo === 'RAS' ? 'Non ha nessun file RAS (JSON o ZIP).' : 'Non ha nessuna cartella DVR con un JSON.'}</div>`;
     } else {
       if (sedi.length > 1) h += `<div class="drv-hint">Questo cliente ha più sedi: scegli quella che ti serve.</div>`;
       h += `<div class="drv-sedi">` + sedi.map((s, si) => `<div class="drv-sede" style="animation-delay:${si * 70}ms">
           <div class="drv-sede-h"><span class="drv-sede-ic">${_IC_PIN}</span>
             <div class="drv-sede-tx"><div class="drv-sede-via">${_escD(s.indirizzo)}</div>
               <div class="drv-sede-m">${s.anno ? `<span class="drv-tag">Anno ${_escD(s.anno)}</span>` : ''}<span class="drv-tag drv-tag--g">${s.file.length} ${s.file.length === 1 ? 'JSON' : 'JSON'}</span></div></div>
-            <button class="drv-btn drv-btn--sm" data-id="${_escD(s.dvr_id)}" onclick="App.driveApriUrl(this.dataset.id)" title="Apre la cartella DVR di questa sede nel browser">Apri cartella</button></div>
+            <button class="drv-btn drv-btn--sm" data-id="${_escD(s.dvr_id)}" onclick="App.driveApriUrl(this.dataset.id)" title="Apre la cartella di questa sede nel browser">Apri cartella</button></div>
           <div class="drv-files">` + s.file.map((f, k) => `<div class="drv-file ${k === 0 ? 'top' : ''}">
               <span class="drv-file-ic">${_IC_FILE}</span>
               <div class="drv-file-tx"><div class="drv-file-d">${_escD(_dataIt(f.data) || f.nome)}${k === 0 ? '<span class="drv-tag drv-tag--ok">Più recente</span>' : ''}</div>
@@ -1024,6 +1032,11 @@ const App = (() => {
     const client = state.history.find(c => c.id === clientId);
     if (!client) return;
     state.currentClient = client;
+    // Capitoli non pertinenti esclusi in automatico (es. 6B senza traino/spinta nel JSON)
+    try {
+      const r = await call('valuta_capitoli_auto', client.json_path || '');
+      if (r && r.capitoli_esclusi) client.capitoli_esclusi = r.capitoli_esclusi;
+    } catch (e) {}
 
     // Azzera lo stato residuo del cliente precedente (verrà ricaricato dal JSON
     // del cliente corrente al bisogno). Evita dati incrociati tra clienti.
@@ -1126,12 +1139,8 @@ const App = (() => {
     const detHtml = hasRaw
       ? `<span class="dvr-type-det">Dal JSON: <b>${detLabel}</b> — scegli il tipo</span>`
       : '';
-    const btns = Object.entries(DVR_TYPES).map(([k, v]) =>
-      `<button class="dvr-type-btn${k === cur ? ' dvr-type-active' : ''}"
-         onclick="App.onPickTipoDvr('${k}')">
-         <span class="dvr-btn-tt">${v.label}</span><small>${v.note}</small>
-       </button>`
-    ).join('');
+    const btns = _segHtml(Object.entries(DVR_TYPES).map(([k, v]) =>
+      ({ label: v.label, pressed: k === cur, onclick: `App.onPickTipoDvr('${k}')`, attrs: ` title="${escAttr(v.note)}"` })), { label: 'Tipo di DVR' });
     bar.innerHTML =
       `<div class="dvr-type-head"><span>Tipo di DVR</span>${detHtml}
          <button class="dvr-type-collapse" onclick="App.toggleDvrType()" title="Comprimi">${_CHEVRON_UP}</button></div>
@@ -1142,6 +1151,7 @@ const App = (() => {
   async function onToggleCap2Semplificato(val) {
     if (!state.currentClient) return;
     state.currentClient.cap2_semplificato = !!val;
+    _segSet(document.getElementById('cap2-simp-seg'), val ? 0 : 1);
     const jp = state.currentClient.json_path;
     if (jp) {
       try { await call('imposta_cap2_semplificato', jp, !!val); } catch (e) {}
@@ -1473,10 +1483,7 @@ const App = (() => {
       return `<div class="algx-row${si ? '' : ' algx-off'}">
         <span class="algx-n">Allegato ${a.numero}</span>
         <span class="algx-t">${escHtml(a.titolo || '')}</span>
-        <span class="algx-sn">
-          <button class="algx-b${si ? ' algx-on' : ''}" onclick="App.onToggleAllegato(${a.numero},'SI')">SI</button>
-          <button class="algx-b${!si ? ' algx-no' : ''}" onclick="App.onToggleAllegato(${a.numero},'NO')">NO</button>
-        </span>
+        <span class="algx-sn">${_segSiNo(si, `App.onToggleAllegato(${a.numero},'SI')`, `App.onToggleAllegato(${a.numero},'NO')`, { sm: true, label: `Allegato ${a.numero}` })}</span>
         ${si ? `<button class="alg-open" title="Apri questo allegato" onclick="App.apriAllegatoN(${a.numero})"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></button>` : '<span style="width:24px"></span>'}
         <span class="algx-m" title="impostato a mano">${a.manual ? '•' : ''}</span>
       </div>`;
@@ -1586,33 +1593,28 @@ const App = (() => {
     const sc = state.alg32Scelte || {};
     const cat = cats.map(c => {
       const n = _alg32CatCount(c);
-      const rows = (c.cartelli || []).map(s => {
-        const cur = sc[s.id] || {};
-        const on = !!cur.necessario;
-        const pos = cur.posizione || '';
+      const cards = (c.cartelli || []).map(s => {
+        const on = !!(sc[s.id] && sc[s.id].necessario);
         const label = s.testo || s.descr || '';
-        const thumb = s.img
-          ? `<img class="alg32-thumb" src="${s.img}" alt="">`
-          : `<span class="alg32-thumb alg32-thumb--none">—</span>`;
-        return `<div class="alg32-row${on ? ' on' : ''}">
-          ${thumb}
-          <label class="alg32-nec"><input type="checkbox" ${on ? 'checked' : ''}
-            onchange="App.onAlg32Toggle('${s.id}', this.checked)"> Necessario</label>
-          ${s.img ? '' : (label ? `<span class="alg32-lbl">${escHtml(label)}</span>` : '<span class="alg32-lbl alg32-lbl--muted">cartello</span>')}
-          <input class="alg32-pos" type="text" placeholder="Posizione consigliata…"
-            value="${escAttr(pos)}" oninput="App.onAlg32Pos('${s.id}', this.value)">
-        </div>`;
+        const fig = s.img
+          ? `<img class="alg32-big" src="${s.img}" alt="">`
+          : `<span class="alg32-big alg32-big--txt">${escHtml(label || 'Cartello')}</span>`;
+        return `<button type="button" class="alg32-card${on ? ' on' : ''}" data-id="${escAttr(s.id)}"
+            onclick="App.onAlg32Toggle('${s.id}', !this.classList.contains('on'))" title="${escAttr(label)}">
+          <span class="alg32-tick"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg></span>
+          ${fig}
+        </button>`;
       }).join('');
-      return `<details class="alg32-cat"${n ? ' open' : ''}>
-        <summary><span class="alg32-cat-name">${escHtml(c.label)}</span>
-          <span class="alg32-cat-badge${n ? ' on' : ''}">${n ? n + ' necessari · SI' : 'NO'}</span></summary>
-        <div class="alg32-rows">${rows}</div>
-      </details>`;
+      return `<section class="alg32-sec" data-cat="${escAttr(c.key || '')}">
+        <div class="alg32-sec-h"><span class="alg32-cat-name">${escHtml(c.label)}</span>
+          <span class="alg32-cat-badge${n ? ' on' : ''}">${n ? n + ' selezionat' + (n === 1 ? 'o' : 'i') + ' · SI' : 'NO'}</span></div>
+        <div class="alg32-grid">${cards}</div>
+      </section>`;
     }).join('');
     box.innerHTML =
       `<div class="alg32-head">
-         <b>Allegato 32 — Segnaletica</b>
-         <span class="alg32-hint">Spunta i cartelli necessari e indica la posizione. La categoria risulta "SI" se ha almeno un cartello. Verrà usato alla generazione degli allegati.</span>
+         <b>Segnaletica di sicurezza</b>
+         <span class="alg32-hint">Tocca i cartelli necessari per selezionarli (si evidenziano in blu). La categoria risulta «SI» se ne ha almeno uno.</span>
        </div>${cat}`;
   }
 
@@ -1621,9 +1623,9 @@ const App = (() => {
     const e = state.alg32Scelte[id] || {};
     e.necessario = !!checked;
     state.alg32Scelte[id] = e;
-    // aggiorna solo il badge/riga senza re-render completo (mantiene focus)
-    const row = document.querySelector(`#alg32-fs-body input[onchange*="'${id}'"]`)?.closest('.alg32-row');
-    if (row) row.classList.toggle('on', !!checked);
+    // aggiorna solo la carta/badge senza re-render completo
+    const card = [...document.querySelectorAll('#alg32-fs-body .alg32-card')].find(x => x.dataset.id === id);
+    if (card) card.classList.toggle('on', !!checked);
     _refreshAlg32Badges();
     _saveAlg32();
   }
@@ -1638,11 +1640,11 @@ const App = (() => {
 
   function _refreshAlg32Badges() {
     (state.alg32Catalog || []).forEach((c, i) => {
-      const det = document.querySelectorAll('#alg32-fs-body .alg32-cat')[i];
+      const det = document.querySelectorAll('#alg32-fs-body .alg32-sec')[i];
       if (!det) return;
       const n = _alg32CatCount(c);
       const badge = det.querySelector('.alg32-cat-badge');
-      if (badge) { badge.textContent = n ? n + ' necessari · SI' : 'NO'; badge.classList.toggle('on', !!n); }
+      if (badge) { badge.textContent = n ? n + ' selezionat' + (n === 1 ? 'o' : 'i') + ' · SI' : 'NO'; badge.classList.toggle('on', !!n); }
     });
   }
 
@@ -2113,16 +2115,15 @@ const App = (() => {
     if (!_chapterHasTemplateData(cid) || !state.currentClient?.da_template) return '';
     const on = _usaTemplateCap(cid);
     return `
-      <label class="tmpl-cap-toggle${on ? ' on' : ''}">
-        <input type="checkbox" ${on ? 'checked' : ''}
-          onchange="App.onToggleTemplateCap('${cid}', this.checked)">
-        <span class="tmpl-toggle-body">
+      <div class="p-row tmpl-cap-toggle${on ? ' on' : ''}">
+        <span class="tmpl-toggle-body p-row__text">
           <span class="tmpl-toggle-title">Usa i dati del template per questo capitolo</span>
           <span class="tmpl-toggle-hint">${on
             ? 'Attivo: valori precompilati dal template (modificabili).'
             : 'Disattivato: compili questo capitolo da zero.'}</span>
         </span>
-      </label>`;
+        <div class="p-row__control">${_segSiNo(on, `App.onToggleTemplateCap('${cid}', true)`, `App.onToggleTemplateCap('${cid}', false)`, { sm: true, label: 'Usa i dati del template per questo capitolo' })}</div>
+      </div>`;
   }
 
   async function onToggleTemplateCap(cid, checked) {
@@ -2413,6 +2414,12 @@ const App = (() => {
     await startChapter(chapterId, savedFormData);
   }
 
+  // «Cap. N — Nome capitolo» (DESIGN.md §3): unica funzione, nome da get_chapters (state.chaptersCache)
+  function _titoloCapitolo(cid) {
+    const ci = (state.chaptersCache || []).find(c => String(c.id) === String(cid));
+    return ci && ci.title ? `Cap. ${cid} — ${ci.title}` : `Cap. ${cid}`;
+  }
+
   /* ── Chapter form ───────────────────────────────────────────────────── */
   async function openChapterForm(chapterId, clientName, fromClient = false, savedFormData = null) {
     state.currentChapter = chapterId;
@@ -2420,15 +2427,12 @@ const App = (() => {
     state.formValues     = {};
     state.inailSelected  = null;
 
-    const titles = {
-      '1': 'Anagrafica Azienda',
-      '2': 'Valutazione Generale dei Rischi',
-    };
-    // Aggiorna la topbar con il capitolo corrente
-    const topbarStep = document.getElementById('form-topbar-step');
-    if (topbarStep) {
-      topbarStep.textContent = `CAPITOLO ${chapterId} — ${titles[chapterId] || `Capitolo ${chapterId}`}`.toUpperCase();
+    // Titolo editor: «Cap. N — Nome capitolo», con il nome preso dalla stessa fonte per tutti i capitoli
+    if (!state.chaptersCache || !state.chaptersCache.length) {
+      try { state.chaptersCache = (await call('get_chapters')) || []; } catch (e) {}
     }
+    const topbarStep = document.getElementById('form-topbar-step');
+    if (topbarStep) topbarStep.textContent = _titoloCapitolo(chapterId);
     // Nome cliente nel pulsante back
     const backLabel = document.getElementById('form-topbar-back-label');
     if (backLabel) backLabel.textContent = state.currentClient?.name || 'Home';
@@ -2545,14 +2549,12 @@ const App = (() => {
     const scroll = document.getElementById('form-scroll');
     if (scroll) {
       scroll.classList.add(exitCls);
-      await Promise.race([
-        new Promise(r => scroll.addEventListener('animationend', r, { once: true })),
-        new Promise(r => setTimeout(r, 500))
-      ]);
-      scroll.classList.remove(exitCls);
+      await new Promise(r => setTimeout(r, 150));
     }
-    await fn();
+    await fn();   // la pagina resta invisibile (exit con forwards) mentre si prepara la nuova
     if (scroll) {
+      scroll.classList.remove(exitCls);
+      scroll.scrollTop = 0;
       scroll.classList.add(enterCls);
       scroll.addEventListener('animationend', () => scroll.classList.remove(enterCls), { once: true });
     }
@@ -2783,7 +2785,7 @@ const App = (() => {
         <div style="text-align:center;padding:40px;color:var(--gray-600)">
           <div style="display:flex;justify-content:center;margin-bottom:10px;color:var(--success)">${ic('check_circle', 40)}</div>
           <p style="font-weight:700;font-size:14px">Tutti i dati estratti dal JSON!</p>
-          <p style="font-size:12px;margin-top:4px">Puoi procedere direttamente con Valida e Salva.</p>
+          <p style="font-size:12px;margin-top:4px">Non c'è nulla da completare: passa al prossimo capitolo.</p>
         </div>`;
       // Svuota le pills
       const pp = document.getElementById('progress-pills');
@@ -2898,6 +2900,7 @@ const App = (() => {
     wrap.style.animationDelay = `${delay}ms`;
     wrap.dataset.fieldId = fd.id;
 
+    fd = { ...fd, label: String(fd.label || '').replace(/\s*\*+\s*$/, '') };   // un solo asterisco: lo mette il componente
     const labelStar = fd.required
       ? `<span class="field-required">*</span>` : '';
 
@@ -3754,16 +3757,26 @@ const App = (() => {
     // non si perde (feedback Marco 2026-11-13). Stato per-cliente.
     const simp = !!(state.currentClient && state.currentClient.cap2_semplificato);
     const toggle = `
-      <label class="cap2-simp-toggle" title="Usa il Capitolo 2 nella variante per ristoranti, negozi e uffici (schede §3 senza compressori e carrelli elevatori)">
-        <input type="checkbox" ${simp ? 'checked' : ''}
-               onchange="App.onToggleCap2Semplificato(this.checked)">
-        <span><b>Capitolo 2 semplificato</b> — ristoranti / negozi / uffici
-          <small>schede §3 senza compressori e carrelli elevatori</small></span>
-      </label>`;
+      <div class="p-row cap2-simp-toggle" title="Usa il Capitolo 2 nella variante per ristoranti, negozi e uffici (schede §3 senza compressori e carrelli elevatori)">
+        <div class="p-row__text"><b>Capitolo 2 semplificato</b> — ristoranti / negozi / uffici
+          <span class="p-row__note">schede §3 senza compressori e carrelli elevatori</span></div>
+        <div class="p-row__control">${_segSiNo(simp, 'App.onToggleCap2Semplificato(true)', 'App.onToggleCap2Semplificato(false)', { sm: true, id: 'cap2-simp-seg', label: 'Capitolo 2 semplificato' })}</div>
+      </div>`;
     if (!gruppi || gruppi.length === 0) {
       return toggle + `<div class="cap2-no-data">Nessun gruppo omogeneo trovato nel JSON.</div>`;
     }
     return toggle + gruppi.map((g, gi) => buildCap2Group(fieldId, g, gi)).join('');
+  }
+
+  // Sezione con icona e colore (tone: blue | green | amber | red) — per capitoli lunghi (Cap2, Cap14…)
+  function _sec(tone, icon, title, hint, body) {
+    return `<section class="sec sec--${tone}">
+      <header class="sec__hd">
+        <span class="sec__ic">${ic(icon, 16)}</span>
+        <span class="sec__tt"><b>${title}</b>${hint ? `<small>${hint}</small>` : ''}</span>
+      </header>
+      <div class="sec__bd">${body}</div>
+    </section>`;
   }
 
   function buildCap2Group(fieldId, g, gi) {
@@ -3816,75 +3829,79 @@ const App = (() => {
         <span class="cap2-toggle-icon" style="margin-left:auto">${ic(gi === 0 ? 'chevron_up' : 'chevron_down',13)}</span>
       </div>
       <div class="cap2-accordion-body${gi === 0 ? ' open' : ''}" id="${gid}-body">
-        <div class="cap2-section-label">Denominazione e descrizione</div>
-        <div class="cap2-row-2col">
-          <div>
+        ${_sec('blue', 'building', 'Gruppo e attività', 'Come si chiama il gruppo e che lavoro svolge', `
+          <div style="margin-bottom:10px">
             <label class="field-label">Nome gruppo</label>
             <input class="field-input" type="text" value="${escAttr(g.nome||'')}"
               oninput="App.onCap2FieldChange('${fieldId}',${gi},'nome',this.value)">
           </div>
           <div>
-            <label class="field-label">Attrezzature</label>
-            ${buildCap2List(fieldId, gi, 'attrezzature_text', g.attrezzature || [], 'es. Trapano')}
+            <label class="field-label">Descrizione sintetica delle fasi</label>
+            <textarea class="field-textarea" rows="4"
+              oninput="App.onCap2FieldChange('${fieldId}',${gi},'descrizione',this.value)"
+              >${escHtml(g.descrizione||'')}</textarea>
+          </div>`)}
+
+        ${_sec('green', 'tool', 'Attrezzature e impianti', 'Cosa usa il gruppo per lavorare', `
+          <div class="cap2-row-2col">
+            <div>
+              <label class="field-label">Attrezzature</label>
+              ${buildCap2List(fieldId, gi, 'attrezzature_text', g.attrezzature || [], 'es. Trapano')}
+            </div>
+            <div>
+              <label class="field-label">Impianti presenti <span class="cap2-derived-tag">precompilati</span></label>
+              ${buildCap2List(fieldId, gi, 'impianti_text', g.impianti || [], 'es. Impianto elettrico')}
+            </div>
           </div>
-        </div>
-        <div style="margin-bottom:10px">
-          <label class="field-label">Descrizione sintetica delle fasi</label>
-          <textarea class="field-textarea" rows="4"
-            oninput="App.onCap2FieldChange('${fieldId}',${gi},'descrizione',this.value)"
-            >${escHtml(g.descrizione||'')}</textarea>
-        </div>
-        <div style="margin-bottom:10px">
-          <label class="field-label">Impianti presenti <span class="cap2-derived-tag">precompilati</span></label>
-          ${buildCap2List(fieldId, gi, 'impianti_text', g.impianti || [], 'es. Impianto elettrico')}
-          <div class="cap2-derived-note">Precompilati dalla sezione <b>Impianti</b> (elettrico/termico/aeraulico): puoi modificarli qui.</div>
-        </div>
-        <div style="margin-bottom:10px">
+          <div class="cap2-derived-note">Gli impianti arrivano dalla sezione <b>Impianti</b>: puoi modificarli qui.</div>`)}
+
+        ${_sec('amber', 'flask', 'Sostanze pericolose', 'Prodotti chimici, agenti cancerogeni e biologici', `
           <label class="field-label">Prodotti chimici <span class="cap2-derived-tag">precompilati</span></label>
           ${buildCap2List(fieldId, gi, 'chimici_text', g.prodotti_chimici || [], 'es. Detergente')}
-          <div class="cap2-derived-note">Vengono riportati automaticamente gli stessi agenti chimici del <b>Cap.14</b>; puoi comunque <b>aggiungerne altri a mano</b>. Le aggiunte manuali vengono mantenute.</div>
-        </div>
-        <div class="cap2-row-2col" style="margin-bottom:10px">
-          <div>
-            <label class="field-label">Agenti cancerogeni <span class="cap2-derived-tag">lascia vuoto se non presenti</span></label>
-            ${buildCap2List(fieldId, gi, 'agenti_cancerogeni_text', g.agenti_cancerogeni || [], 'es. Polvere di legno duro')}
-          </div>
-          <div>
-            <label class="field-label">Agenti biologici <span class="cap2-derived-tag">lascia vuoto se non presenti</span></label>
-            ${buildCap2List(fieldId, gi, 'agenti_biologici_text', g.agenti_biologici || [], 'es. Legionella')}
-          </div>
-        </div>
+          <div class="cap2-derived-note">Sono gli stessi del <b>Cap.14</b>; puoi aggiungerne altri a mano.</div>
+          <div class="cap2-row-2col" style="margin-top:12px">
+            <div>
+              <label class="field-label">Agenti cancerogeni <span class="cap2-derived-tag">vuoto se non presenti</span></label>
+              ${buildCap2List(fieldId, gi, 'agenti_cancerogeni_text', g.agenti_cancerogeni || [], 'es. Polvere di legno duro')}
+            </div>
+            <div>
+              <label class="field-label">Agenti biologici <span class="cap2-derived-tag">vuoto se non presenti</span></label>
+              ${buildCap2List(fieldId, gi, 'agenti_biologici_text', g.agenti_biologici || [], 'es. Legionella')}
+            </div>
+          </div>`)}
 
-        <div class="cap2-section-label">Fasi di lavoro</div>
-        <div class="cap2-fasi-body" id="${gid}-fasi">${fasiHtml}</div>
-        <button class="btn-add-row" style="margin-bottom:16px"
-          onclick="App.addCap2Fase('${fieldId}',${gi})">
-          ${ic('plus',11)} Aggiungi fase
-        </button>
-        <button class="btn-add-row" style="margin-bottom:16px;margin-left:8px"
-          title="Crea una fase per ogni titolo (riga breve senza punto finale) della descrizione sintetica"
-          onclick="App.importaFasiDaDescrizione('${fieldId}',${gi})">
-          Prendi i titoli dalla descrizione
-        </button>
+        ${_sec('blue', 'layers', 'Fasi di lavoro', 'Le attività svolte, una dopo l\'altra; per ogni fase puoi scegliere i DPI', `
+          <div class="cap2-fasi-body" id="${gid}-fasi">${fasiHtml}</div>
+          <div class="sec__actions">
+            <button class="btn-add-row" onclick="App.addCap2Fase('${fieldId}',${gi})">
+              ${ic('plus',11)} Aggiungi fase
+            </button>
+            <button class="btn-add-row"
+              title="Crea una fase per ogni titolo (riga breve senza punto finale) della descrizione sintetica"
+              onclick="App.importaFasiDaDescrizione('${fieldId}',${gi})">
+              Prendi i titoli dalla descrizione
+            </button>
+          </div>`)}
 
-        <details class="dpi-details" style="margin-top:8px">
-          <summary class="dpi-summary">DPI — Dispositivi di Protezione Individuale <span class="dpi-hint">(clicca per aprire)</span></summary>
-          <input class="dpi-search" placeholder="Cerca DPI…" oninput="App.filterDpi(this)">
-          <div class="cap2-dpi-checks" id="${gid}-dpi">${dpiGroupChecks}</div>
-        </details>
+        ${_sec('green', 'shield', 'DPI del gruppo', 'Dispositivi di protezione individuale validi per tutto il gruppo', `
+          <details class="dpi-details">
+            <summary class="dpi-summary">Scegli i DPI <span class="dpi-hint">(clicca per aprire)</span></summary>
+            <input class="dpi-search" placeholder="Cerca DPI…" oninput="App.filterDpi(this)">
+            <div class="cap2-dpi-checks" id="${gid}-dpi">${dpiGroupChecks}</div>
+          </details>`)}
 
-        <div class="cap2-section-label">Matrice Valutazione Rischi (P × D) — <strong>${nome}</strong></div>
-        <div style="overflow-x:auto">
-          <table class="risk-matrix">
-            <thead><tr>
-              <th style="width:36px">N.</th>
-              <th style="text-align:left">Rischio</th>
-              <th>P &nbsp;×&nbsp; D</th>
-              <th style="width:60px">R</th>
-            </tr></thead>
-            <tbody>${schedeHtml}</tbody>
-          </table>
-        </div>
+        ${_sec('red', 'alert', 'Valutazione dei rischi', `Probabilità (P) × Danno (D) per «${nome}»`, `
+          <div style="overflow-x:auto">
+            <table class="risk-matrix">
+              <thead><tr>
+                <th style="width:36px">N.</th>
+                <th style="text-align:left">Rischio</th>
+                <th>P &nbsp;×&nbsp; D</th>
+                <th style="width:60px">R</th>
+              </tr></thead>
+              <tbody>${schedeHtml}</tbody>
+            </table>
+          </div>`)}
       </div>
     </div>`;
   }
@@ -4221,10 +4238,10 @@ const App = (() => {
     const dBtns = [1,2,3,4].map(v =>
       `<button class="risk-btn${dv===v?' active':''}" onclick="App.onCap3RischioChange('${fieldId}',${li},${ri},'d',${v})" data-v="${v}">${v}</button>`).join('');
     const presToggle = optional ? `
-        <div class="cap3-pres-toggle">
-          <button class="cap3-pres-btn${presente?' on':''}" onclick="App.onCap3PresenteToggle('${fieldId}',${li},${ri},true)">Presente</button>
-          <button class="cap3-pres-btn${!presente?' off':''}" onclick="App.onCap3PresenteToggle('${fieldId}',${li},${ri},false)">Non presente</button>
-        </div>` : '';
+        <div class="cap3-pres-toggle">${_segHtml([
+          { label: 'Presente', pressed: !!presente, onclick: `App.onCap3PresenteToggle('${fieldId}',${li},${ri},true)` },
+          { label: 'Non presente', pressed: !presente, onclick: `App.onCap3PresenteToggle('${fieldId}',${li},${ri},false)` }],
+          { sm: true, label: 'Presenza' })}</div>` : '';
     const pdBlock = (!optional || presente) ? `
           <div class="risk-pd-group">
             <span class="risk-pd-label">P</span>
@@ -4484,24 +4501,12 @@ const App = (() => {
         <td style="text-align:center;color:var(--gray-600);font-size:11px">${a.ref || (i + 1)}</td>
         <td style="font-size:12px">${escHtml(nome)}</td>
         <td style="text-align:center">
-          <div style="display:inline-flex;gap:4px">
-            <button id="cap4-${fieldId}-${i}-ce-si"
-              class="cap5-sino-btn cap5-sino-sm${ce==='Sì'?' cap5-sino-si':''}"
-              onclick="App.onCap4AttrChange('${fieldId}',${i},'ce','Sì')">Sì</button>
-            <button id="cap4-${fieldId}-${i}-ce-no"
-              class="cap5-sino-btn cap5-sino-sm${ce!=='Sì'?' cap5-sino-no':''}"
-              onclick="App.onCap4AttrChange('${fieldId}',${i},'ce','No')">No</button>
-          </div>
+          ${_segSiNo(ce === 'Sì', `App.onCap4AttrChange('${fieldId}',${i},'ce','Sì')`, `App.onCap4AttrChange('${fieldId}',${i},'ce','No')`,
+            { sm: true, label: 'CE', idSi: `cap4-${fieldId}-${i}-ce-si`, idNo: `cap4-${fieldId}-${i}-ce-no` })}
         </td>
         <td style="text-align:center">
-          <div style="display:inline-flex;gap:4px">
-            <button id="cap4-${fieldId}-${i}-ante_ce-si"
-              class="cap5-sino-btn cap5-sino-sm${anteCe==='Sì'?' cap5-sino-si':''}"
-              onclick="App.onCap4AttrChange('${fieldId}',${i},'ante_ce','Sì')">Sì</button>
-            <button id="cap4-${fieldId}-${i}-ante_ce-no"
-              class="cap5-sino-btn cap5-sino-sm${anteCe!=='Sì'?' cap5-sino-no':''}"
-              onclick="App.onCap4AttrChange('${fieldId}',${i},'ante_ce','No')">No</button>
-          </div>
+          ${_segSiNo(anteCe === 'Sì', `App.onCap4AttrChange('${fieldId}',${i},'ante_ce','Sì')`, `App.onCap4AttrChange('${fieldId}',${i},'ante_ce','No')`,
+            { sm: true, label: 'Ante-CE', idSi: `cap4-${fieldId}-${i}-ante_ce-si`, idNo: `cap4-${fieldId}-${i}-ante_ce-no` })}
         </td>
         <td style="text-align:center">
           <button class="cap4-attr-del" title="Rimuovi"
@@ -4695,11 +4700,7 @@ const App = (() => {
     arr[idx][key] = value;
     const siBtn = document.getElementById(`cap4-${fieldId}-${idx}-${key}-si`);
     const noBtn = document.getElementById(`cap4-${fieldId}-${idx}-${key}-no`);
-    if (siBtn && noBtn) {
-      const isYes = value === 'Sì';
-      siBtn.className = `cap5-sino-btn cap5-sino-sm${isYes ? ' cap5-sino-si' : ''}`;
-      noBtn.className = `cap5-sino-btn cap5-sino-sm${!isYes ? ' cap5-sino-no' : ''}`;
-    }
+    if (siBtn && noBtn) _segSet(siBtn.closest('.p-seg'), value === 'Sì' ? 0 : 1);
     saveChapterDraft();
   }
 
@@ -4737,10 +4738,7 @@ const App = (() => {
           <div class="cap5-row-lbl">${escHtml(label)}</div>
           <div class="cap5-row-hint">${escHtml(hint)}</div>
         </div>
-        <div class="cap5-sino">
-          <button class="cap5-sino-btn${v ? ' cap5-sino-si' : ''}" onclick="App.onCap5Toggle('${fieldId}','${key}',true)">SI</button>
-          <button class="cap5-sino-btn${!v ? ' cap5-sino-no' : ''}" onclick="App.onCap5Toggle('${fieldId}','${key}',false)">NO</button>
-        </div>
+        <div class="cap5-sino">${_segSiNo(!!v, `App.onCap5Toggle('${fieldId}','${key}',true)`, `App.onCap5Toggle('${fieldId}','${key}',false)`, { label })}</div>
       </div>`;
     }).join('');
     return `<div class="cap5-editor" id="cap5-editor-${fieldId}">
@@ -4816,16 +4814,8 @@ const App = (() => {
       const val = sectionData[key] === true;
       return `<tr>
         <td style="font-size:12.5px;padding:6px 8px">${escHtml(label)}</td>
-        <td style="text-align:center;width:54px">
-          <button id="${fieldId}-${section}-${key}-si"
-              class="cap5-sino-btn cap5-sino-sm${val ? ' cap5-sino-si' : ''}"
-              onclick="App.onCap8Change('${fieldId}','${section}','${key}',true)">SI</button>
-        </td>
-        <td style="text-align:center;width:54px">
-          <button id="${fieldId}-${section}-${key}-no"
-              class="cap5-sino-btn cap5-sino-sm${!val ? ' cap5-sino-no' : ''}"
-              onclick="App.onCap8Change('${fieldId}','${section}','${key}',false)">NO</button>
-        </td>
+        <td style="text-align:right;width:120px">${_segSiNo(!!val, `App.onCap8Change('${fieldId}','${section}','${key}',true)`, `App.onCap8Change('${fieldId}','${section}','${key}',false)`,
+          { sm: true, label, idSi: `${fieldId}-${section}-${key}-si`, idNo: `${fieldId}-${section}-${key}-no` })}</td>
       </tr>`;
     }).join('');
   }
@@ -4846,8 +4836,7 @@ const App = (() => {
               <thead>
                 <tr>
                   <th>Voce</th>
-                  <th style="width:54px;text-align:center">Sì</th>
-                  <th style="width:54px;text-align:center">No</th>
+                  <th style="width:120px;text-align:right">Risposta</th>
                 </tr>
               </thead>
               <tbody>${_cap8CheckRows(fieldId, section, voci, sectionData)}</tbody>
@@ -4897,8 +4886,7 @@ const App = (() => {
     } else if (typeof value === 'boolean') {
       const siBtn = document.getElementById(`${fieldId}-${section}-${key}-si`);
       const noBtn = document.getElementById(`${fieldId}-${section}-${key}-no`);
-      if (siBtn) { siBtn.classList.toggle('cap5-sino-si', value);  siBtn.classList.remove('cap5-sino-no'); }
-      if (noBtn) { noBtn.classList.toggle('cap5-sino-no', !value); noBtn.classList.remove('cap5-sino-si'); }
+      if (siBtn && noBtn) _segSet(siBtn.closest('.p-seg'), value ? 0 : 1);
     }
   }
 
@@ -4923,20 +4911,18 @@ const App = (() => {
     }).join('');
 
     setTimeout(() => _loadCap14Catalog(fieldId), 0);
-    return `
-      <div class="cap4-section">
-        <div class="cap2-section-label">Prodotti chimici — modificabili</div>
-        <p class="cap14-note">Aggiungi, modifica o elimina i prodotti chimici (raggruppati per fase di lavoro). Sotto ogni prodotto spunta <b>Scheda §3.2</b> per inserire nel documento la scheda suggerita, oppure cerca e scegline un'altra. Le modifiche valgono anche per il Capitolo 2.</p>
-        <div id="cap14-prods-${fieldId}">${_cap14ProductsHtml(fieldId)}</div>
-      </div>
-      <div class="cap4-section cap14-schede-section">
-        <div class="cap2-section-label">SDS esterne (facoltative)</div>
-        <p class="cap14-note">Facoltativo: allega la SDS del fornitore (PDF/Word/Excel). Viene inserita come immagine in coda al capitolo.</p>
+    return _sec('amber', 'flask', 'Prodotti chimici', 'Uno per riga, divisi per gruppo di lavoro', `
+        <ol class="cap14-how">
+          <li><b>Controlla</b> i nomi e correggili</li>
+          <li><b>Spunta la scheda</b> da inserire nel documento</li>
+          <li><b>Aggiungi</b> i prodotti mancanti</li>
+        </ol>
+        <div id="cap14-prods-${fieldId}">${_cap14ProductsHtml(fieldId)}</div>`)
+      + _sec('blue', 'paperclip', 'SDS esterne', 'Facoltativo — allega la scheda del fornitore (PDF, Word, Excel)', `
         ${schedeHtml}
         <button class="cap14-sds-btn" onclick="App.pickSchedaValutazione('${fieldId}')">
           ${ic('paperclip', 13)} Aggiungi SDS esterna
-        </button>
-      </div>`;
+        </button>`);
   }
 
   // ── Cap14: prodotti modificabili + scheda §3.2 inline (feedback Marco 2026-11-12)
@@ -4971,10 +4957,10 @@ const App = (() => {
             <label class="cap14-prod-use" title="Aggiunge al documento la scheda §3.2 suggerita per questo prodotto">
               <input type="checkbox" ${hasScheda ? 'checked' : ''}${disabled}
                 onchange="App.onCap14ProdUseSuggested('${fieldId}',${gi},${pi},this.checked)">
-              <span class="cap14-prod-scheda-lbl">Scheda §3.2:</span>
+              <span class="cap14-prod-scheda-lbl">${ic('file_text', 12)} Scheda nel documento:</span>
               <b class="cap14-prod-scheda-cur${hasScheda ? ' set' : ''}">${escHtml(schedaLbl)}</b>
             </label>
-            <input class="cap14-prod-schedasearch field-input" placeholder="cambia scheda…"
+            <input class="cap14-prod-schedasearch field-input" placeholder="Cerca un'altra scheda…"
               oninput="App.onCap14ProdSchedaSearch('${fieldId}',${gi},${pi},this.value)">
             <div class="cap14-sr" id="cap14-sr-${fieldId}-${gi}-${pi}"></div>
           </div>
@@ -4987,7 +4973,7 @@ const App = (() => {
           <input class="field-input" id="cap14-newprod-${fieldId}-${gi}"
             placeholder="Aggiungi prodotto a «${escAttr(g.nome || 'gruppo')}»…"
             onkeydown="if(event.key==='Enter'){event.preventDefault();App.onCap14ProdAdd('${fieldId}',${gi})}">
-          <button class="btn btn-outline" onclick="App.onCap14ProdAdd('${fieldId}',${gi})">+ Prodotto</button>
+          <button class="btn-add-row" onclick="App.onCap14ProdAdd('${fieldId}',${gi})">${ic('plus',11)} Aggiungi</button>
         </div>
       </div>`;
     }).join('');
@@ -5385,22 +5371,13 @@ const App = (() => {
   /* ── Cap20 helpers ─────────────────────────────────────────────────── */
 
   function _c20Sn(fieldId, aIdx, section, idx, value) {
-    return `<span class="c20-sn-group">
-      <button class="field-sn-btn${value === true ? ' field-sn-active' : ''}"
-        onclick="App.onCap20Sn('${fieldId}',${aIdx},'${section}',${idx},true)">Sì</button>
-      <button class="field-sn-btn${value === false ? ' field-sn-active' : ''}"
-        onclick="App.onCap20Sn('${fieldId}',${aIdx},'${section}',${idx},false)">No</button>
-    </span>`;
+    return `${_segHtml([{ label: 'Sì', pressed: !!(value === true), onclick: `App.onCap20Sn('${fieldId}',${aIdx},'${section}',${idx},true)` }, { label: 'No', pressed: !!(value === false), onclick: `App.onCap20Sn('${fieldId}',${aIdx},'${section}',${idx},false)` }], { sm: true })}`;
   }
 
   function _c20Row(label, snHtml) {
     return `<tr><td class="c20-lbl">${escHtml(label)}</td><td class="c20-val">${snHtml}</td></tr>`;
   }
 
-  function _c20SectionHdr(letter, title) {
-    return `<tr class="c20-sect-hdr"><td class="c20-sect-letter">${letter}</td>
-      <td class="c20-sect-title">${escHtml(title)}</td></tr>`;
-  }
 
   /* ── Cap0 — Formalizzazione: capitoli applicabili (filtro DVR) ──────────── */
   // DVR super G: capitoli esclusi di default (ri-attivabili a mano).
@@ -5495,11 +5472,8 @@ const App = (() => {
         ? '<span class="cap0-badge">informativo (non generato)</span>'
         : (m.core ? '<span class="cap0-badge core">sempre incluso</span>' : '');
       const btns = m.core
-        ? '<span class="cap0-fixed">SI</span>'
-        : `<span class="c20-sn-group">
-            <button class="field-sn-btn${on ? ' field-sn-active' : ''}" onclick="App.onCap0Toggle('${fieldId}','${m.id}',true)">SI</button>
-            <button class="field-sn-btn${!on ? ' field-sn-active' : ''}" onclick="App.onCap0Toggle('${fieldId}','${m.id}',false)">NO</button>
-          </span>`;
+        ? '<span class="cap0-fixed">Sì</span>'
+        : `${_segHtml([{ label: 'Sì', pressed: !!(on), onclick: `App.onCap0Toggle('${fieldId}','${m.id}',true)` }, { label: 'No', pressed: !!(!on), onclick: `App.onCap0Toggle('${fieldId}','${m.id}',false)` }], { sm: true })}`;
       return `<div class="cap0-row" id="cap0-row-${fieldId}-${m.id}"
                 style="display:flex;align-items:center;gap:10px;padding:6px 10px;border-bottom:1px solid var(--border)">
         <span class="cap0-cap-id" style="min-width:52px;font-weight:600;color:var(--gray-600)">Cap. ${m.id}</span>
@@ -5545,9 +5519,7 @@ const App = (() => {
     }
     const row = document.getElementById(`cap0-row-${fieldId}-${cid}`);
     if (row) {
-      const btns = row.querySelectorAll('.field-sn-btn');
-      btns.forEach(b => b.classList.remove('field-sn-active'));
-      if (btns.length === 2) (applicabile ? btns[0] : btns[1]).classList.add('field-sn-active');
+      _segSet(row.querySelector('.p-seg'), applicabile ? 0 : 1);
       const pill = row.querySelector('.cap0-pill');
       if (pill) { pill.className = 'cap0-pill ' + (applicabile ? 'in' : 'out'); pill.textContent = applicabile ? 'Nel DVR' : 'Escluso'; }
     }
@@ -5637,21 +5609,11 @@ const App = (() => {
         ${_c20GruppiRow(fieldId, aIdx, area)}
         <div class="c20-field-row">
           <label class="c20-field-lbl">Area soggetta a CPI</label>
-          <span class="c20-sn-group">
-            <button class="field-sn-btn${area.cpi ? ' field-sn-active' : ''}"
-              onclick="App.onCap20Field('${fieldId}',${aIdx},'cpi',true)">Sì</button>
-            <button class="field-sn-btn${!area.cpi ? ' field-sn-active' : ''}"
-              onclick="App.onCap20Field('${fieldId}',${aIdx},'cpi',false)">No</button>
-          </span>
+          ${_segHtml([{ label: 'Sì', pressed: !!(area.cpi), onclick: `App.onCap20Field('${fieldId}',${aIdx},'cpi',true)` }, { label: 'No', pressed: !!(!area.cpi), onclick: `App.onCap20Field('${fieldId}',${aIdx},'cpi',false)` }], { sm: true })}
         </div>
         <div class="c20-field-row">
           <label class="c20-field-lbl">DPR 151/2011</label>
-          <span class="c20-sn-group">
-            <button class="field-sn-btn${rientra ? ' field-sn-active' : ''}"
-              onclick="App.onCap20Dpr('${fieldId}',${aIdx},'rientra')">RIENTRA</button>
-            <button class="field-sn-btn${!rientra ? ' field-sn-active' : ''}"
-              onclick="App.onCap20Dpr('${fieldId}',${aIdx},'non_rientra')">NON RIENTRA</button>
-          </span>
+          ${_segHtml([{ label: 'Rientra', pressed: !!(rientra), onclick: `App.onCap20Dpr('${fieldId}',${aIdx},'rientra')` }, { label: 'Non rientra', pressed: !!(!rientra), onclick: `App.onCap20Dpr('${fieldId}',${aIdx},'non_rientra')` }], { sm: true })}
         </div>
         ${pickerRow}
       </div></div>
@@ -5679,12 +5641,7 @@ const App = (() => {
         <div class="c20-area-fields" style="padding:12px 16px">
           <div class="c20-field-row">
             <label class="c20-field-lbl">Sono presenti cantieri temporanei o mobili?</label>
-            <span class="c20-sn-group">
-              <button class="field-sn-btn${d.has_cantieri ? ' field-sn-active' : ''}"
-                onclick="App.onCap20Global('${fieldId}','has_cantieri',true)">Sì</button>
-              <button class="field-sn-btn${!d.has_cantieri ? ' field-sn-active' : ''}"
-                onclick="App.onCap20Global('${fieldId}','has_cantieri',false)">No</button>
-            </span>
+            ${_segHtml([{ label: 'Sì', pressed: !!(d.has_cantieri), onclick: `App.onCap20Global('${fieldId}','has_cantieri',true)` }, { label: 'No', pressed: !!(!d.has_cantieri), onclick: `App.onCap20Global('${fieldId}','has_cantieri',false)` }], { sm: true })}
           </div>
           <div class="c20-field-row c20-field-row--full">
             <label class="c20-field-lbl">Gruppi per formazione LIVELLO ${lf}</label>
@@ -5729,11 +5686,10 @@ const App = (() => {
     }
     cont.innerHTML = domande.map((q, i) => {
       const val = risposte[i] || '';
-      const btn = (v, l) => `<button class="field-sn-btn${val === v ? ' field-sn-active' : ''}"
-        onclick="App.onCap20Strategia('${fieldId}',${i},'${v}')">${l}</button>`;
-      return `<div class="c20-field-row c20-field-row--full c20-strategia-row" style="align-items:flex-start">
-        <label class="c20-field-lbl" style="flex:1">${escHtml(q.testo || ('Misura ' + (i + 1)))}</label>
-        <span class="c20-sn-group">${btn('Si', 'Sì')}${btn('No', 'No')}${q.na ? btn('N/A', 'N/A') : ''}</span>
+      const opt = (v, l) => ({ label: l, pressed: val === v, onclick: `App.onCap20Strategia('${fieldId}',${i},'${v}')` });
+      return `<div class="p-row c20-strategia-row">
+        <div class="p-row__text">${escHtml(q.testo || ('Misura ' + (i + 1)))}</div>
+        <div class="p-row__control">${_segHtml([opt('Si', 'Sì'), opt('No', 'No')].concat(q.na ? [opt('N/A', 'N/A')] : []), { sm: true, label: q.testo || ('Misura ' + (i + 1)) })}</div>
       </div>`;
     }).join('');
   }
@@ -5745,10 +5701,8 @@ const App = (() => {
     const rows = document.querySelectorAll(`#c20-strategia-${fieldId} .c20-strategia-row`);
     const row = rows[idx];
     if (row) {
-      const btns = row.querySelectorAll('.field-sn-btn');
-      btns.forEach(b => b.classList.remove('field-sn-active'));
       const map = { 'Si': 0, 'No': 1, 'N/A': 2 };
-      if (btns[map[val]]) btns[map[val]].classList.add('field-sn-active');
+      _segSet(row.querySelector('.p-seg'), map[val]);
     }
     saveChapterDraft();
   }
@@ -5827,21 +5781,11 @@ const App = (() => {
       ${_c20GruppiRow(fieldId, aIdx, area)}
       <div class="c20-field-row">
         <label class="c20-field-lbl">Area soggetta a CPI</label>
-        <span class="c20-sn-group">
-          <button class="field-sn-btn${area.cpi ? ' field-sn-active' : ''}"
-            onclick="App.onCap20Field('${fieldId}',${aIdx},'cpi',true)">Sì</button>
-          <button class="field-sn-btn${!area.cpi ? ' field-sn-active' : ''}"
-            onclick="App.onCap20Field('${fieldId}',${aIdx},'cpi',false)">No</button>
-        </span>
+        ${_segHtml([{ label: 'Sì', pressed: !!(area.cpi), onclick: `App.onCap20Field('${fieldId}',${aIdx},'cpi',true)` }, { label: 'No', pressed: !!(!area.cpi), onclick: `App.onCap20Field('${fieldId}',${aIdx},'cpi',false)` }], { sm: true })}
       </div>
       <div class="c20-field-row">
         <label class="c20-field-lbl">DPR 151/2011</label>
-        <span class="c20-sn-group">
-          <button class="field-sn-btn${area.dpr_rientra === 'rientra' ? ' field-sn-active' : ''}"
-            onclick="App.onCap20Field('${fieldId}',${aIdx},'dpr_rientra','rientra')">RIENTRA</button>
-          <button class="field-sn-btn${area.dpr_rientra !== 'rientra' ? ' field-sn-active' : ''}"
-            onclick="App.onCap20Field('${fieldId}',${aIdx},'dpr_rientra','non_rientra')">NON RIENTRA</button>
-        </span>
+        ${_segHtml([{ label: 'Rientra', pressed: !!(area.dpr_rientra === 'rientra'), onclick: `App.onCap20Field('${fieldId}',${aIdx},'dpr_rientra','rientra')` }, { label: 'Non rientra', pressed: !!(area.dpr_rientra !== 'rientra'), onclick: `App.onCap20Field('${fieldId}',${aIdx},'dpr_rientra','non_rientra')` }], { sm: true })}
       </div>
       <div class="c20-field-row c20-field-row--full">
         <label class="c20-field-lbl">Attività DPR 151/2011</label>
@@ -6063,12 +6007,7 @@ const App = (() => {
     html += `</table>
       <div class="c20-livello-row">
         <span class="c20-livello-lbl">Livello di rischio incendio (impostalo tu — suggerito dal calcolo: <b>${calcolato.toUpperCase()}</b>):</span>
-        <span class="c20-sn-group">
-          <button class="field-sn-btn${livello==='Basso' ? ' field-sn-active' : ''}"
-            onclick="App.onCap20Livello('${fieldId}',${aIdx},'Basso')">BASSO</button>
-          <button class="field-sn-btn${livello!=='Basso' ? ' field-sn-active' : ''}"
-            onclick="App.onCap20Livello('${fieldId}',${aIdx},'Non Basso')">NON BASSO</button>
-        </span>
+        ${_segHtml([{ label: 'BASSO', pressed: !!(livello==='Basso'), onclick: `App.onCap20Livello('${fieldId}',${aIdx},'Basso')` }, { label: 'NON BASSO', pressed: !!(livello!=='Basso'), onclick: `App.onCap20Livello('${fieldId}',${aIdx},'Non Basso')` }], { sm: true })}
       </div>
     </div>`;
 
@@ -6104,26 +6043,11 @@ const App = (() => {
         <div class="c20-section-hdr">NECESSITÀ PIANO DI EMERGENZA e PROVE DI EVACUAZIONE</div>
         <table class="c20-table">
           <tr><td class="c20-lbl">Luoghi di lavoro ove sono occupati almeno 10 lavoratori</td>
-            <td class="c20-val"><span class="c20-sn-group">
-              <button class="field-sn-btn${pe.c1 ? ' field-sn-active' : ''}"
-                onclick="App.onCap20PE('${fieldId}','c1',true)">Sì</button>
-              <button class="field-sn-btn${!pe.c1 ? ' field-sn-active' : ''}"
-                onclick="App.onCap20PE('${fieldId}','c1',false)">No</button>
-            </span></td></tr>
+            <td class="c20-val">${_segHtml([{ label: 'Sì', pressed: !!(pe.c1), onclick: `App.onCap20PE('${fieldId}','c1',true)` }, { label: 'No', pressed: !!(!pe.c1), onclick: `App.onCap20PE('${fieldId}','c1',false)` }], { sm: true })}</td></tr>
           <tr><td class="c20-lbl">Luoghi di lavoro aperti al pubblico con presenza contemporanea >50 persone</td>
-            <td class="c20-val"><span class="c20-sn-group">
-              <button class="field-sn-btn${pe.c2 ? ' field-sn-active' : ''}"
-                onclick="App.onCap20PE('${fieldId}','c2',true)">Sì</button>
-              <button class="field-sn-btn${!pe.c2 ? ' field-sn-active' : ''}"
-                onclick="App.onCap20PE('${fieldId}','c2',false)">No</button>
-            </span></td></tr>
+            <td class="c20-val">${_segHtml([{ label: 'Sì', pressed: !!(pe.c2), onclick: `App.onCap20PE('${fieldId}','c2',true)` }, { label: 'No', pressed: !!(!pe.c2), onclick: `App.onCap20PE('${fieldId}','c2',false)` }], { sm: true })}</td></tr>
           <tr><td class="c20-lbl">Luoghi di lavoro che rientrano nell'allegato I al DPR 151/2011</td>
-            <td class="c20-val"><span class="c20-sn-group">
-              <button class="field-sn-btn${pe.c3 ? ' field-sn-active' : ''}"
-                onclick="App.onCap20PE('${fieldId}','c3',true)">Sì</button>
-              <button class="field-sn-btn${!pe.c3 ? ' field-sn-active' : ''}"
-                onclick="App.onCap20PE('${fieldId}','c3',false)">No</button>
-            </span></td></tr>
+            <td class="c20-val">${_segHtml([{ label: 'Sì', pressed: !!(pe.c3), onclick: `App.onCap20PE('${fieldId}','c3',true)` }, { label: 'No', pressed: !!(!pe.c3), onclick: `App.onCap20PE('${fieldId}','c3',false)` }], { sm: true })}</td></tr>
         </table>
         <div class="c20-pe-result">
           Piano di emergenza e prove di evacuazione:
@@ -6133,10 +6057,7 @@ const App = (() => {
 
       <div class="c20-section">
         <div class="c20-section-hdr">LIVELLO DI RISCHIO AI FINI DELLA FORMAZIONE ANTINCENDIO</div>
-        <div class="c20-lf-row">
-          ${[1,2,3].map(l=>`<button class="c20-lf-btn ${lf===String(l)?'c20-lf-btn--active':''}"
-            onclick="App.onCap20LF('${fieldId}',${l})">LIVELLO ${l}</button>`).join('')}
-        </div>
+        <div class="c20-lf-row">${_segHtml([1,2,3].map(l => ({ label: `Livello ${l}`, pressed: lf === String(l), onclick: `App.onCap20LF('${fieldId}',${l})` })), { label: 'Livello di rischio ai fini della formazione' })}</div>
         <div class="c20-lf-groups">
           ${[1,2,3].map(l=>`
           <div class="c20-field-row">
@@ -6149,24 +6070,17 @@ const App = (() => {
 
       <div class="c20-section">
         <div class="c20-section-hdr">IDONEITÀ TECNICA DEGLI ADDETTI AL SERVIZIO ANTINCENDIO</div>
-        <div class="c20-idon-row">
-          <button class="c20-idon-btn ${idon==='necessaria'?'c20-idon-btn--active':''}"
-            onclick="App.onCap20Global('${fieldId}','idoneita_tecnica','necessaria')">Necessaria</button>
-          <button class="c20-idon-btn ${idon!=='necessaria'?'c20-idon-btn--active':''}"
-            onclick="App.onCap20Global('${fieldId}','idoneita_tecnica','non_necessaria')">Non necessaria</button>
-        </div>
+        <div class="c20-idon-row">${_segHtml([
+          { label: 'Necessaria', pressed: idon === 'necessaria', onclick: `App.onCap20Global('${fieldId}','idoneita_tecnica','necessaria')` },
+          { label: 'Non necessaria', pressed: idon !== 'necessaria', onclick: `App.onCap20Global('${fieldId}','idoneita_tecnica','non_necessaria')` }],
+          { label: 'Idoneità tecnica' })}</div>
       </div>
 
       <div class="c20-section">
         <div class="c20-section-hdr">CANTIERI</div>
         <div class="c20-field-row">
           <label class="c20-field-lbl">Sono presenti cantieri temporanei o mobili?</label>
-          <span class="c20-sn-group">
-            <button class="field-sn-btn${d.has_cantieri ? ' field-sn-active' : ''}"
-              onclick="App.onCap20Global('${fieldId}','has_cantieri',true)">Sì</button>
-            <button class="field-sn-btn${!d.has_cantieri ? ' field-sn-active' : ''}"
-              onclick="App.onCap20Global('${fieldId}','has_cantieri',false)">No</button>
-          </span>
+          ${_segHtml([{ label: 'Sì', pressed: !!(d.has_cantieri), onclick: `App.onCap20Global('${fieldId}','has_cantieri',true)` }, { label: 'No', pressed: !!(!d.has_cantieri), onclick: `App.onCap20Global('${fieldId}','has_cantieri',false)` }], { sm: true })}
         </div>
       </div>
       ${_c20StrategiaSection(fieldId, d)}
@@ -6211,15 +6125,6 @@ const App = (() => {
     }
   }
 
-  function _reRenderCap20(fieldId) {
-    const wrapper = document.querySelector(`[data-field-id="${fieldId}"]`);
-    if (!wrapper) return;
-    const d = state.formValues[fieldId];
-    wrapper.querySelector('.c20-editor').outerHTML = buildCap20Editor(fieldId, d) || '';
-    // re-render inline
-    const el = wrapper.querySelector('.c20-editor');
-    if (el) el.outerHTML = buildCap20Editor(fieldId, d);
-  }
 
   function _updateCap20(fieldId) {
     const wrapper = document.querySelector(`[data-field-id="${fieldId}"]`);
@@ -6254,19 +6159,12 @@ const App = (() => {
       if (!area[section]) area[section] = [];
       area[section][idx] = value;
     }
-    // Update button visuals: i bottoni di _c20Sn hanno classe field-sn-btn (no
-    // id) → li localizziamo dall'onclick e togglamo 'field-sn-active'. (Bug
-    // 2026-10-09: prima si cercava un id inesistente → il click non evidenziava
-    // nulla e il capitolo sembrava "bloccato".)
+    // Aggiorna il selettore: i bottoni non hanno id → si trovano dall'onclick e si imposta aria-pressed
+    // (bug 2026-10-09: prima si cercava un id inesistente e il click non evidenziava nulla).
     const siSel = `[onclick="App.onCap20Sn('${fieldId}',${aIdx},'${section}',${idx},true)"]`;
     const anchor = document.querySelector(siSel);
-    const grp = anchor ? anchor.closest('.c20-sn-group') : null;
-    if (grp) {
-      const btns = grp.querySelectorAll('.field-sn-btn');
-      btns.forEach(b => b.classList.remove('field-sn-active'));
-      if (btns[0] && value === true) btns[0].classList.add('field-sn-active');
-      if (btns[1] && value === false) btns[1].classList.add('field-sn-active');
-    }
+    const grp = anchor ? anchor.closest('.p-seg') : null;
+    if (grp) _segSet(grp, value === true ? 0 : (value === false ? 1 : -1));
     // Update livello display if classification changed
     if (section === 'cl_c' || section === 'cl_v') _refreshLivelloDisplay(fieldId, aIdx);
     saveChapterDraft();
@@ -6285,13 +6183,8 @@ const App = (() => {
     const livello = state.formValues[fieldId].aree[aIdx].classificazione.livello || 'Basso';
     // Aggiorna i due bottoni BASSO / NON BASSO del selettore livello.
     const btn = document.querySelector(`[onclick="App.onCap20Livello('${fieldId}',${aIdx},'Basso')"]`);
-    const grp = btn ? btn.closest('.c20-sn-group') : null;
-    if (grp) {
-      const btns = grp.querySelectorAll('.field-sn-btn');
-      btns.forEach(b => b.classList.remove('field-sn-active'));
-      if (btns[0] && livello === 'Basso') btns[0].classList.add('field-sn-active');
-      if (btns[1] && livello !== 'Basso') btns[1].classList.add('field-sn-active');
-    }
+    const grp = btn ? btn.closest('.p-seg') : null;
+    if (grp) _segSet(grp, livello === 'Basso' ? 0 : 1);
   }
 
   function onCap20Livello(fieldId, aIdx, livello) {
@@ -6309,17 +6202,14 @@ const App = (() => {
   }
 
   function _refreshCap20Btns(fieldId, aIdx, key, value) {
-    // I bottoni (cpi / dpr_rientra) hanno classe field-sn-btn e nessun id → si
-    // localizzano dall'onclick esatto e si evidenzia quello cliccato (bug
-    // 2026-10-09: prima si cercavano id inesistenti → nessun feedback visivo).
+    // I bottoni (cpi / dpr_rientra) non hanno id → si trovano dall'onclick esatto e si imposta aria-pressed.
     const lit = (value === true) ? 'true'
       : (value === false) ? 'false' : `'${value}'`;
     const sel = `[onclick="App.onCap20Field('${fieldId}',${aIdx},'${key}',${lit})"]`;
     const btn = document.querySelector(sel);
-    const grp = btn ? btn.closest('.c20-sn-group') : null;
+    const grp = btn ? btn.closest('.p-seg') : null;
     if (grp) {
-      grp.querySelectorAll('.field-sn-btn').forEach(b => b.classList.remove('field-sn-active'));
-      if (btn) btn.classList.add('field-sn-active');
+      grp.querySelectorAll('.p-seg__opt').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
     }
   }
 
@@ -6327,12 +6217,11 @@ const App = (() => {
     const pe = state.formValues[fieldId].piano_emergenza;
     pe.necessario = pe.c1 || pe.c2 || pe.c3;
     const resultEl = document.querySelector('.c20-pe-result strong');
-    if (resultEl) resultEl.textContent = pe.necessario ? 'NECESSARI' : 'Non necessari';
+    if (resultEl) resultEl.textContent = pe.necessario ? 'Necessari' : 'Non necessari';
     ['c1','c2','c3'].forEach(k => {
       const si = document.querySelector(`[onclick*="onCap20PE('${fieldId}','${k}',true)"]`);
       const no = document.querySelector(`[onclick*="onCap20PE('${fieldId}','${k}',false)"]`);
-      if (si) si.className = `c20-sn${pe[k] ? ' c20-sn--si' : ''}`;
-      if (no) no.className = `c20-sn${!pe[k] ? ' c20-sn--no' : ''}`;
+      _segSet((si || no)?.closest('.p-seg'), pe[k] ? 0 : 1);
     });
   }
 
@@ -6345,24 +6234,18 @@ const App = (() => {
 
   function onCap20LF(fieldId, livello) {
     state.formValues[fieldId].livello_formazione = String(livello);
-    document.querySelectorAll(`#c20-${fieldId} .c20-lf-btn`).forEach((btn, i) => {
-      btn.className = `c20-lf-btn${String(i+1) === String(livello) ? ' c20-lf-btn--active' : ''}`;
-    });
+    _segSet(document.querySelector(`#c20-${fieldId} .c20-lf-row .p-seg`), Number(livello) - 1);
   }
 
   function onCap20Global(fieldId, key, value) {
     state.formValues[fieldId][key] = value;
     if (key === 'idoneita_tecnica') {
-      document.querySelectorAll(`#c20-${fieldId} .c20-idon-btn`).forEach(btn => {
-        const isNec = btn.textContent.trim().toLowerCase().includes('non') ? 'non_necessaria' : 'necessaria';
-        btn.className = `c20-idon-btn${value === isNec ? ' c20-idon-btn--active' : ''}`;
-      });
+      _segSet(document.querySelector(`#c20-${fieldId} .c20-idon-row .p-seg`), value === 'necessaria' ? 0 : 1);
     }
     if (key === 'has_cantieri') {
       const si = document.querySelector(`[onclick*="onCap20Global('${fieldId}','has_cantieri',true)"]`);
       const no = document.querySelector(`[onclick*="onCap20Global('${fieldId}','has_cantieri',false)"]`);
-      if (si) si.className = `c20-sn${value  ? ' c20-sn--si' : ''}`;
-      if (no) no.className = `c20-sn${!value ? ' c20-sn--no' : ''}`;
+      _segSet((si || no)?.closest('.p-seg'), value ? 0 : 1);
     }
   }
 
@@ -6481,21 +6364,6 @@ const App = (() => {
 
   // Costruisce un menu a tendina dei gruppi disponibili (o un input testo di
   // fallback se il JSON non ha gruppi). `onChangeAttr` è il codice JS per onchange.
-  function _groupSelectHtml(current, onChangeAttr, placeholder, cls) {
-    const names = _availableGroupNames();
-    const klass = cls || 'field-select';
-    if (!names.length) {
-      return `<input class="${klass}" type="text" value="${escAttr(current || '')}"
-        onchange="${onChangeAttr}" placeholder="${escAttr(placeholder || 'Nome gruppo omogeneo')}">`;
-    }
-    const opts = [...names];
-    if (current && !opts.includes(current)) opts.unshift(current);
-    const optHtml = [`<option value="">— ${escHtml(placeholder || 'Seleziona gruppo')} —</option>`]
-      .concat(opts.map(nm =>
-        `<option value="${escAttr(nm)}"${nm === current ? ' selected' : ''}>${escHtml(nm)}</option>`))
-      .join('');
-    return `<select class="${klass}" onchange="${onChangeAttr}">${optHtml}</select>`;
-  }
 
   // Etichetta breve della variante demografica (sesso + fascia d'età).
   function _c6VarLabel(v) {
@@ -7036,11 +6904,6 @@ const App = (() => {
     _renderCap6MisureModal();
   }
 
-  function _c6mSelOf(mov) {
-    // selezione corrente per una movimentazione, come mappa key→bool|array
-    const m = (state.cap6Misure.movimentazioni || []).find(x => String(x.mov) === String(mov));
-    return (m && m.selezione) || {};
-  }
 
   function _cap6MisCatHtml(mov, cat, sel) {
     const v = sel[cat.key];
@@ -7619,15 +7482,9 @@ const App = (() => {
       </div>
       <div class="c10-sn-row">
         <span class="c10-sn-lbl">Sostanze ototossiche</span>
-        <button class="c10-sn-btn${g.sostanze_ototossiche ? ' c10-sn-active' : ''}"
-          onclick="App.onC10GruppoField('${fieldId}',${gi},'sostanze_ototossiche',true)">Sì</button>
-        <button class="c10-sn-btn${!g.sostanze_ototossiche ? ' c10-sn-active' : ''}"
-          onclick="App.onC10GruppoField('${fieldId}',${gi},'sostanze_ototossiche',false)">No</button>
+        ${_segSiNo(!!g.sostanze_ototossiche, `App.onC10GruppoField('${fieldId}',${gi},'sostanze_ototossiche',true)`, `App.onC10GruppoField('${fieldId}',${gi},'sostanze_ototossiche',false)`, { sm: true, label: 'Sostanze ototossiche' })}
         <span class="c10-sn-lbl" style="margin-left:24px">Esposizione a vibrazioni</span>
-        <button class="c10-sn-btn${g.vibrazioni ? ' c10-sn-active' : ''}"
-          onclick="App.onC10GruppoField('${fieldId}',${gi},'vibrazioni',true)">Sì</button>
-        <button class="c10-sn-btn${!g.vibrazioni ? ' c10-sn-active' : ''}"
-          onclick="App.onC10GruppoField('${fieldId}',${gi},'vibrazioni',false)">No</button>
+        ${_segSiNo(!!g.vibrazioni, `App.onC10GruppoField('${fieldId}',${gi},'vibrazioni',true)`, `App.onC10GruppoField('${fieldId}',${gi},'vibrazioni',false)`, { sm: true, label: 'Esposizione a vibrazioni' })}
       </div>
       <div class="c10-field-row c10-full">
         <label class="c10-lbl">Descrizione attività</label>
@@ -8810,27 +8667,17 @@ const App = (() => {
     }).join('');
 
     return `<div class="c21-editor" id="c21-editor-${fieldId}">
-      <div class="c21-section">
-        <div class="c21-section-hdr">Tipo di attività aziendale</div>
-        <div class="c21-section-body">
+      ${_sec('blue', 'building', 'Tipo di attività', 'Il settore decide il modello del capitolo', `
           <select class="c21-settore-sel" onchange="App.onC21Settore('${fieldId}',this.value)">
             <option value="">— Seleziona il settore di attività —</option>
             ${settoreOpts}
           </select>
-          ${tipo ? `<span class="c21-tpl-badge">Template: ${escHtml(tipo)}</span>` : ''}
-        </div>
-      </div>
+          ${tipo ? `<span class="c21-tpl-badge">Modello: ${escHtml(tipo)}</span>` : ''}`)}
 
-      <div class="c21-section">
-        <div class="c21-section-hdr">Gruppi omogenei esposti</div>
-        <div class="c21-section-body">
-          <div class="c21-gruppi-list">${gruppiHtml}</div>
-        </div>
-      </div>
+      ${_sec('green', 'users', 'Gruppi omogenei esposti', 'Puoi correggere il nome di ciascun gruppo', `
+          <div class="c21-gruppi-list">${gruppiHtml}</div>`)}
 
-      <div class="c21-section">
-        <div class="c21-section-hdr">Date verbali</div>
-        <div class="c21-section-body">
+      ${_sec('amber', 'file_text', 'Date dei verbali', 'Audit e verbale di informazione', `
           <div class="c21-date-row">
             <label class="c21-lbl">Data audit (fase propedeutica)</label>
             <input class="c21-date-inp" type="date" value="${escHtml(ed.data_audit || '')}"
@@ -8840,9 +8687,7 @@ const App = (() => {
             <label class="c21-lbl">Data DVR (verbale informazione)</label>
             <input class="c21-date-inp" type="date" value="${escHtml(ed.data_dvr || '')}"
               onchange="App.onC21DataField('${fieldId}','data_dvr',this.value)">
-          </div>
-        </div>
-      </div>
+          </div>`)}
     </div>`;
   }
 
@@ -9023,10 +8868,10 @@ const App = (() => {
       <div class="c11-section">
         <div class="c11-section-hdr">Strumentazione — accelerometro usato in sede di sopralluogo</div>
         <div style="padding:14px 18px;display:flex;gap:18px;flex-wrap:wrap">
-          <label class="c11-presc-row"><input type="radio" name="c11-acc-${fieldId}" ${ed.accelerometro !== '11' ? 'checked' : ''}
-            onchange="App.onC11Acc('${fieldId}','9')"><span>Accelerometro n. 9 (MARCHE)</span></label>
-          <label class="c11-presc-row"><input type="radio" name="c11-acc-${fieldId}" ${ed.accelerometro === '11' ? 'checked' : ''}
-            onchange="App.onC11Acc('${fieldId}','11')"><span>Accelerometro n. 11 (LIGURIA)</span></label>
+          ${_segHtml([
+            { label: 'Accelerometro n. 9 (Marche)', pressed: ed.accelerometro !== '11', onclick: `App.onC11Acc('${fieldId}','9')` },
+            { label: 'Accelerometro n. 11 (Liguria)', pressed: ed.accelerometro === '11', onclick: `App.onC11Acc('${fieldId}','11')` }],
+            { id: `c11-acc-${fieldId}`, label: 'Accelerometro usato al sopralluogo' })}
         </div>
       </div>
       <div class="c11-section">
@@ -9057,9 +8902,9 @@ const App = (() => {
           <textarea class="c11-inp" rows="3" onchange="App.onC11GruppoField('${fieldId}',${gi},'descrizione_attivita',this.value)">${escHtml(g.descrizione_attivita || '')}</textarea></div>
         <div class="c11-toggle-row">
           <span class="c11-toggle-lbl">Vibrazioni mano-braccio (HAV)</span>
-          <label class="c11-toggle"><input type="checkbox" ${g.hav ? 'checked' : ''} onchange="App.onC11Toggle('${fieldId}',${gi},'hav',this.checked)"><span class="c11-toggle-slider"></span></label>
+          ${_segSiNo(!!g.hav, `App.onC11Toggle('${fieldId}',${gi},'hav',true)`, `App.onC11Toggle('${fieldId}',${gi},'hav',false)`, { sm: true, label: 'Vibrazioni mano-braccio (HAV)' })}
           <span class="c11-toggle-lbl" style="margin-left:12px">Vibrazioni al corpo intero (WBV)</span>
-          <label class="c11-toggle"><input type="checkbox" ${g.wbv ? 'checked' : ''} onchange="App.onC11Toggle('${fieldId}',${gi},'wbv',this.checked)"><span class="c11-toggle-slider"></span></label>
+          ${_segSiNo(!!g.wbv, `App.onC11Toggle('${fieldId}',${gi},'wbv',true)`, `App.onC11Toggle('${fieldId}',${gi},'wbv',false)`, { sm: true, label: 'Vibrazioni al corpo intero (WBV)' })}
         </div>
         ${g.hav ? _c11BloccoHtml(fieldId, gi, g, 'hav') : ''}
         ${g.wbv ? _c11BloccoHtml(fieldId, gi, g, 'wbv') : ''}
@@ -9135,7 +8980,7 @@ const App = (() => {
 
   function _c11Post(fieldId, gi) { _c11Risultati(fieldId, gi); saveChapterDraft(); }
 
-  function onC11Acc(fieldId, v) { const ed = state.formValues[fieldId]; if (!ed) return; ed.accelerometro = v; saveChapterDraft(); }
+  function onC11Acc(fieldId, v) { const ed = state.formValues[fieldId]; if (!ed) return; ed.accelerometro = v; _segSet(document.getElementById(`c11-acc-${fieldId}`), v === '11' ? 1 : 0); saveChapterDraft(); }
   function onC11GruppoField(fieldId, gi, key, value) {
     const ed = state.formValues[fieldId]; if (!ed || !ed.gruppi[gi]) return;
     ed.gruppi[gi][key] = value;
@@ -9196,63 +9041,6 @@ const App = (() => {
   }
 
   /* ── Validate & Save ────────────────────────────────────────────────── */
-  async function validateAndSave() {
-    // Verifica template prima di tutto
-    const tmplCheck = await call('check_template_configured');
-    if (!tmplCheck?.ok) {
-      toast((tmplCheck?.msg || 'Template non configurato') + ' — Vai in Configurazione', 'error', 5000);
-      setTimeout(() => showConfig(), 700);
-      return;
-    }
-
-    // Raccogli valori per select (primo valore default)
-    document.querySelectorAll('.field-select').forEach(sel => {
-      const id = sel.id.replace('field-', '');
-      if (!state.formValues[id]) state.formValues[id] = sel.value;
-    });
-
-    const required = state.manualFields.filter(f => f.required &&
-      f.type !== 'table' && f.type !== 'checkbox_group' && f.type !== 'checkbox' &&
-      f.type !== 'cap2_editor' && f.type !== 'cap4_editor' && f.type !== 'procedure_picker' &&
-      f.type !== 'cap6_editor' && f.type !== 'cap20_editor' && f.type !== 'cap10_editor' &&
-      f.type !== 'cap7_editor' && f.type !== 'cap6b_editor' && f.type !== 'cap11_editor' &&
-      f.type !== 'cap17_editor' && f.type !== 'cap21_editor');
-
-    let hasError = false;
-    required.forEach(fd => {
-      // inail_picker: controlla che ci sia una selezione attiva
-      if (fd.type === 'inail_picker') {
-        if (!state.inailSelected) {
-          const wrap = document.querySelector(`[data-field-id="${fd.id}"]`);
-          if (wrap) {
-            wrap.classList.add('has-error');
-            document.getElementById('inail-search-input')?.focus();
-          }
-          hasError = true;
-        }
-        return;
-      }
-      const val = state.formValues[fd.id];
-      const empty = val === undefined || val === null || String(val).trim() === '';
-      const wrap = document.querySelector(`[data-field-id="${fd.id}"]`);
-      if (empty && wrap) {
-        wrap.classList.add('has-error');
-        const inp = wrap.querySelector('input, select');
-        if (inp) inp.focus();
-        hasError = true;
-      }
-    });
-
-    if (hasError) {
-      toast('Compila tutti i campi obbligatori (evidenziati in rosso)', 'error');
-      // Scroll al primo errore
-      const firstErr = document.querySelector('.has-error');
-      firstErr?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
-
-    doSave();
-  }
 
   async function doSave() {
     const allData = buildFullData();
@@ -9737,17 +9525,15 @@ const App = (() => {
     if (typeof value === 'boolean' || _clIsBoolStr(value)) {
       const on = value === true || value === 'True' || value === 'true';
       const vtype = (typeof value === 'boolean') ? 'bool' : 'boolstr';
-      return `<span class="cl-sn" data-cl-path="${p}" data-cl-vtype="${vtype}">
-        <button class="cl-sn-btn${on ? ' on' : ''}" data-cl-action="bool" data-cl-val="1">Sì</button>
-        <button class="cl-sn-btn${!on ? ' on' : ''}" data-cl-action="bool" data-cl-val="0">No</button>
-      </span>`;
+      return `<span class="cl-sn" data-cl-path="${p}" data-cl-vtype="${vtype}">${_segHtml([
+        { label: 'Sì', pressed: on, attrs: ' data-cl-action="bool" data-cl-val="1"' },
+        { label: 'No', pressed: !on, attrs: ' data-cl-action="bool" data-cl-val="0"' }], { sm: true })}</span>`;
     }
     // Scelta a valori fissi (es. presente / non presente / assente) → pulsanti
     const en = _clEnumFor(value);
     if (en) {
       return `<span class="cl-enum" data-cl-path="${p}">
-        ${en.opts.map(([code, lab]) =>
-          `<button class="cl-sn-btn${value === code ? ' on' : ''}" data-cl-action="enum" data-cl-code="${escAttr(code)}">${escHtml(lab)}</button>`).join('')}
+        ${_segHtml(en.opts.map(([code, lab]) => ({ label: escHtml(lab), pressed: value === code, attrs: ` data-cl-action="enum" data-cl-code="${escAttr(code)}"` })), { sm: true })}
       </span>`;
     }
     // Numero → input numerico
@@ -9818,8 +9604,7 @@ const App = (() => {
       const val = vtype === 'bool' ? on : (on ? 'True' : 'False');
       const [parent, key] = _clRef(path);
       if (parent) parent[key] = val;
-      span.querySelectorAll('.cl-sn-btn').forEach(b => b.classList.remove('on'));
-      btn.classList.add('on');
+      span.querySelectorAll('.p-seg__opt').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
       return;
     }
     if (action === 'remove-item') {
@@ -9840,8 +9625,7 @@ const App = (() => {
       const path = JSON.parse(span.dataset.clPath);
       const [parent, key] = _clRef(path);
       if (parent) parent[key] = btn.dataset.clCode;
-      span.querySelectorAll('.cl-sn-btn').forEach(b => b.classList.remove('on'));
-      btn.classList.add('on');
+      span.querySelectorAll('.p-seg__opt').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
       return;
     }
     if (action === 'turno-add') {
@@ -10350,6 +10134,7 @@ const App = (() => {
 
   /* ── Loading overlay ────────────────────────────────────────────────── */
   function showLoading(msg = 'Caricamento…') {
+    if (state.navigating) return;   // passaggio tra capitoli: nessun lampo di overlay
     document.getElementById('loading-msg').textContent = msg;
     document.getElementById('loading-overlay').classList.add('visible');
   }
@@ -10409,9 +10194,14 @@ const App = (() => {
       ${note ? `<div class="upd-box"><div class="upd-box-t">Novità</div><ul class="upd-list">${note}</ul></div>` : ''}
       <div class="upd-box upd-steps"><div class="upd-box-t">Come aggiornare</div>
         <ol><li>Apri <b>GitHub Desktop</b></li><li>Premi <b>Fetch origin</b>, poi <b>Pull origin</b></li>
-        <li><b>Chiudi e riapri</b> Presidia</li></ol></div>
+        <li><b>Chiudi e riapri</b> Presidia</li></ol>
+        <details class="upd-help"><summary>Compare l'errore «Unable to pull when changes are present»?</summary>
+          <p>Succede quando i file dell'app in questa cartella risultano modificati. Non perdi nulla: i clienti sono salvati a parte, nei Documenti.</p>
+          <ol><li>In GitHub Desktop apri la scheda <b>Changes</b></li>
+            <li>Tasto destro su un file → <b>Discard all changes…</b> → conferma</li>
+            <li>Premi di nuovo <b>Pull origin</b></li></ol></details></div>
       <div class="upd-act">
-        <button class="btn btn-primary upd-go" onclick="App.updaterOpenGithub()">Apri GitHub</button>
+        <button class="btn btn-primary upd-go" onclick="App.updaterOpenGithub()">Apri GitHub Desktop</button>
         ${info.obbligatorio ? '' : '<button class="btn btn-ghost upd-later" onclick="App.updaterLater()">Più tardi</button>'}
       </div>
       ${info.obbligatorio ? '<p class="upd-oblig">Questo aggiornamento è obbligatorio.</p>' : ''}
@@ -10462,7 +10252,7 @@ const App = (() => {
     bar.className = 'update-banner';
     bar.innerHTML =
       `<span class="ub-ico">${ic('download', 16)}</span>` +
-      `<span class="ub-txt">È disponibile una nuova versione${ver ? ` (${ver})` : ''} · scaricala da GitHub</span>` +
+      `<span class="ub-txt">È disponibile una nuova versione${ver ? ` (${ver})` : ''} · aggiornala con GitHub Desktop</span>` +
       `<span class="ub-actions"><button class="ub-btn ub-primary" onclick="App.updaterShow()">Dettagli</button></span>` +
       `<button class="ub-close" title="Chiudi" onclick="App.updaterDismiss()">${ic('x', 14)}</button>`;
     document.body.appendChild(bar);
@@ -10523,6 +10313,22 @@ const App = (() => {
       el.classList.add('out');
       el.addEventListener('animationend', () => el.remove(), { once: true });
     }, duration);
+  }
+
+  /* Selettore Sì/No e scelte brevi (DESIGN.md §5.2): stesso markup di PUI.seg(), in forma di stringa HTML.
+     opts: [{label, onclick, pressed, id}]. L'opzione scelta ha aria-pressed="true" (blu pieno, sempre). */
+  function _segHtml(opts, o = {}) {
+    return `<div class="p-seg${o.sm ? ' p-seg--sm' : ''}"${o.id ? ` id="${o.id}"` : ''} role="group" aria-label="${escAttr(o.label || '')}">` +
+      opts.map(x => `<button type="button" class="p-seg__opt"${x.id ? ` id="${x.id}"` : ''} aria-pressed="${x.pressed ? 'true' : 'false'}"${x.onclick ? ` onclick="${x.onclick}"` : ''}${x.attrs || ''}>${x.label}</button>`).join('') +
+      `</div>`;
+  }
+  const _segSiNo = (si, onSi, onNo, o = {}) => _segHtml([
+    { label: 'Sì', pressed: si === true, onclick: onSi, id: o.idSi },
+    { label: 'No', pressed: si === false, onclick: onNo, id: o.idNo }], o);
+  // imposta l'opzione scelta (indice) di un selettore già in pagina
+  function _segSet(group, idx) {
+    if (!group) return;
+    group.querySelectorAll('.p-seg__opt').forEach((b, i) => b.setAttribute('aria-pressed', String(i === idx)));
   }
 
   /* ── Utilities ──────────────────────────────────────────────────────── */

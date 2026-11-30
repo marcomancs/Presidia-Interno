@@ -1,2 +1,21 @@
-# Auto detect text files and perform LF normalization
+# Testo: fine riga LF (niente conversioni CRLF su Windows che fanno risultare i file «modificati»)
 * text=auto
+*.js    text eol=lf
+*.html  text eol=lf
+*.css   text eol=lf
+*.json  text eol=lf
+*.py    text eol=lf
+# Binari: mai toccati da git
+*.doc  binary
+*.docx binary
+*.xls  binary
+*.xlsx binary
+*.pdf  binary
+*.png  binary
+*.jpg  binary
+*.zip  binary
+*.exe  binary
+*.dll  binary
+*.pyd  binary
+*.dylib binary
+*.so   binary
