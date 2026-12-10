@@ -10,10 +10,11 @@
   let ctx = 'avvio', ctxT0 = Date.now();
   let cur = { sec: 0, inp: 0, clk: 0 };
   let last = Date.now(), lastTick = Date.now();
-  let cli = { c: '', g: 0, n: 0 };
+  let cli = { c: '', g: 0, n: 0, d: '' };
+  let dvrPath = '';
 
   const now = () => Date.now();
-  function push(e) { e.ts = now(); e.ctx = ctx; if (cli.c) { e.c = cli.c; e.g = cli.g; e.n = cli.n; } Q.push(e); if (Q.length > 800) Q.splice(0, 200); }
+  function push(e) { e.ts = now(); e.ctx = ctx; if (cli.c) { e.c = cli.c; e.g = cli.g; e.n = cli.n; if (cli.d) e.d = cli.d; } Q.push(e); if (Q.length > 800) Q.splice(0, 200); }
 
   function hash(s) {                 // hash corto non reversibile del nome cliente
     let h = 5381; s = 'p|' + (s || '');
@@ -50,7 +51,7 @@
     if (document.visibilityState === 'visible' && document.hasFocus() && t - last < IDLE_MS) cur.sec += dt;
   }, 2000);
 
-  setInterval(send, 20000);
+  setInterval(send, 10000);
   window.addEventListener('pagehide', send);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') send(); });
 
@@ -74,8 +75,21 @@
         push({ t: 'vista' });
       } catch (e) {}
     },
-    cliente(nome, gruppi, lavoratori) {
-      try { cli = { c: nome ? hash(nome) : '', g: gruppi || 0, n: lavoratori || 0 }; } catch (e) {}
+    cliente(nome, gruppi, lavoratori, jsonPath) {
+      try {
+        const nuovo = nome ? hash(nome) : '';
+        if (nuovo !== cli.c) flushAct();           // il tempo già maturato resta del cliente precedente
+        const stessoDvr = nuovo === cli.c && (jsonPath || '') === dvrPath;
+        cli = { c: nuovo, g: gruppi || 0, n: lavoratori || 0, d: stessoDvr ? cli.d : '' };
+        if (!nome) { dvrPath = ''; cli.d = ''; return; }
+        if (jsonPath && !stessoDvr) {              // id anonimo del DVR (dal backend, mai il percorso)
+          dvrPath = jsonPath;
+          const api = window.pywebview && window.pywebview.api;
+          if (api && api.tm_dvr) Promise.resolve(api.tm_dvr(jsonPath)).then(d => {
+            if (dvrPath === jsonPath && typeof d === 'string') cli.d = d;
+          }).catch(() => {});
+        }
+      } catch (e) {}
     },
     // Chiamate al backend: registra solo quelle importanti, lente (>800 ms) o fallite
     call(method, ms, args, errore) {

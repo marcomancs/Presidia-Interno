@@ -632,7 +632,7 @@ html, body {
 
 /* ── Loading overlay ───────────────────────────────────────────────────── */
 #loading-overlay {
-  display: none; position: fixed; inset: 0; z-index: 999;
+  display: none; position: fixed; inset: 0; z-index: 2000;
   background: rgba(245,247,250,.85);
   backdrop-filter: blur(6px);
   align-items: center; justify-content: center;
@@ -4367,6 +4367,18 @@ details.c6n-group[open] > summary .c6n-group-caret { transform: rotate(225deg) t
 .sec--green { --sec-c: var(--success); --sec-bg: var(--success-bg); }
 .sec--amber { --sec-c: var(--warning); --sec-bg: var(--warning-bg); }
 .sec--red   { --sec-c: var(--error);   --sec-bg: var(--error-bg); }
+.sec--neutro{ --sec-c: #6B7480; --sec-bg: #F0F2F5; }
+.sec--todo   { --sec-c: #C99A12; --sec-bg: #FAF1D6; }   /* da completare */
+.sec--dpi    { --sec-c: #2F7D54; --sec-bg: #E4F0E8; }   /* DPI: verde */
+.sec--segn   { --sec-c: #B9A000; --sec-bg: #F8F4CC; }   /* segnaletica: giallo */
+.sec--chim   { --sec-c: #D1621F; --sec-bg: #FAE6D8; }   /* chimico / SDS: arancio */
+.sec--gruppi { --sec-c: #6F4FA0; --sec-bg: #ECE6F5; }   /* gruppi, persone: viola */
+.sec--rischi { --sec-c: #C0463B; --sec-bg: #F6E5E3; }   /* rischi: rosso */
+.sec--misure { --sec-c: #2F86C9; --sec-bg: #E0EEF8; }   /* misure di prevenzione: azzurro */
+.sec--attr   { --sec-c: #1D8A8F; --sec-bg: #DDF0F0; }   /* attrezzature / impianti: verde acqua */
+.sec--fasi   { --sec-c: #B8456F; --sec-bg: #F7E3EB; }   /* fasi / lavorazioni: rosa */
+.sec--doc    { --sec-c: #8A6A4A; --sec-bg: #F1EAE3; }   /* documenti / verbali: marrone */
+.sec--az     { --sec-c: #103D5E; --sec-bg: #E7EEF4; }   /* azienda / luoghi: blu navy */
 .sec__hd { display: flex; align-items: center; gap: 12px; padding: 11px 16px;
   background: var(--sec-bg); border-bottom: 1px solid var(--gray-200); }
 .sec__ic { display: inline-flex; align-items: center; justify-content: center;
@@ -4479,3 +4491,66 @@ details.c6n-group[open] > summary .c6n-group-caret { transform: rotate(225deg) t
 .strm-f { display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: var(--gray-600); font-weight: 600; }
 .strm-f input, .strm-f select { height: 34px; border: 1.5px solid var(--gray-200); border-radius: var(--radius-md); padding: 0 10px; font-family: inherit; font-size: 13px; color: var(--gray-900); background: var(--white); }
 .strm-note { font-size: 11.5px; color: var(--gray-500); margin: 0; }
+
+/* ── Piano di intervento: maschera ─────────────────────────────────────── */
+.pj-wrap { max-width: 1020px; margin: 0 auto; padding: 4px 36px 48px; }
+.pj-gen { padding: 11px 20px; font-size: 14px; font-weight: 700; box-shadow: 0 2px 8px rgba(16,61,94,.25); }
+.pj-step { display: flex; align-items: flex-start; gap: 12px; margin: 22px 0 12px; }
+.pj-step b { display: block; font-size: 15px; color: var(--blue-800); }
+.pj-step small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--gray-500); line-height: 1.4; }
+.pj-num { flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%; background: var(--blue-800); color: #fff;
+  font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.pj-card { border: 1px solid var(--gray-200); border-left: 4px solid var(--blue-800); border-radius: var(--radius-md);
+  background: var(--surface); padding: 14px 18px 16px; margin-bottom: 12px; }
+.pj-card-h { font-size: 13px; font-weight: 700; color: var(--gray-700); margin-bottom: 10px; text-transform: uppercase; letter-spacing: .03em; }
+.pj-grid { display: grid; grid-template-columns: 1.3fr 1fr 1.3fr; gap: 14px; }
+.pj-f { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: var(--gray-600); }
+.pj-f .piano-in { min-width: 0; width: 100%; box-sizing: border-box; }
+.pj-card .piano-est { margin: 0; border: 0; padding: 0; background: transparent; }
+.pj-card .piano-est-h { display: none; }
+.pj-sep { height: 0; border-top: 2px dashed var(--gray-300); margin: 30px 0 4px; }
+.pj-list { background: var(--gray-50); border: 1px solid var(--gray-200); border-radius: var(--radius-lg); padding: 6px 18px 14px; }
+.pj-list .lett-group { margin-top: 16px; }
+.pj-list .lett-card { margin-bottom: 10px; padding: 11px 14px; }
+.pj-list .lett-toolbar { margin: 12px 0 4px; background: var(--surface); }
+.pj-foot { display: flex; justify-content: flex-end; margin-top: 20px; }
+@media (max-width: 760px) { .pj-wrap { padding: 4px 16px 40px; } .pj-grid { grid-template-columns: 1fr; } }
+.pj-wrap .alg-head { flex-wrap: nowrap; align-items: flex-start; }
+.pj-wrap .alg-head > div:first-child { flex: 1; min-width: 0; }
+.pj-wrap .alg-head-actions { flex: 0 0 auto; }
+
+/* ── Tipo di DVR: selettore più curato ─────────────────────────────────── */
+.dvr-type-bar { padding: 16px 20px 18px; border-radius: 16px; box-shadow: 0 1px 2px rgba(16,61,94,.04); }
+.dvr-type-head { font-size: 14px; font-weight: 800; color: var(--blue-800, #103D5E); letter-spacing: -.01em; margin-bottom: 14px; }
+.dvr-type-opts .p-seg { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid var(--gray-200); border-radius: 14px;
+  background: var(--gray-100, #eef1f4); overflow: visible; }
+.dvr-type-opts .p-seg__opt { min-height: 42px; min-width: 132px; padding: 0 22px; border: 0 !important; border-radius: 10px;
+  font-size: 14px; font-weight: 600; background: transparent; color: var(--gray-600);
+  transition: background .15s ease, color .15s ease, box-shadow .15s ease, transform .12s ease; }
+.dvr-type-opts .p-seg__opt:hover { background: rgba(255,255,255,.75); color: var(--blue-800, #103D5E); }
+.dvr-type-opts .p-seg__opt[aria-pressed="true"] { background: var(--blue-800, #103D5E); color: #fff; font-weight: 700;
+  box-shadow: 0 4px 12px rgba(16,61,94,.28); }
+.dvr-type-opts .p-seg__opt + .p-seg__opt { border-left: 0; }
+
+/* ── Controllo dati «tutto a posto»: banner compatto e in linea con il resto ── */
+.wx.wx-ok { display: flex; align-items: center; gap: 14px; padding: 12px 18px; border-radius: 14px;
+  border: 1px solid var(--p-success-border, #b9e2cb); background: var(--p-success-bg, #eaf7f0);
+  box-shadow: 0 1px 2px rgba(21,122,82,.06); }
+.wx.wx-ok:hover { box-shadow: 0 1px 2px rgba(21,122,82,.06); }
+.wx.wx-ok .wx-badge { position: static; flex: 0 0 auto; width: 36px; height: 36px; border-radius: 50%; background: #fff;
+  border: 1px solid var(--p-success-border, #b9e2cb); filter: none; animation: none; color: var(--p-success-text, #157a52); }
+.wx.wx-ok .wx-badge svg { width: 22px; height: 22px; }
+.wx.wx-ok .wx-head { flex: 1; padding: 0; cursor: default; }
+.wx.wx-ok .wx-t { font-size: 14px; color: var(--p-success-text, #157a52); }
+.wx.wx-ok .wx-s { font-size: 12.5px; color: var(--gray-600); }
+.wx.wx-ok .wx-pills { display: none; }
+.lett-toolbar:empty { display: none; }
+.pj-list .lett-body { gap: 4px; padding-bottom: 4px; }
+
+/* ── fluidità: overlay di caricamento con dissolvenza, selettore Tipo DVR più compatto ── */
+#loading-overlay.visible { animation: fadeIn .16s ease; }
+.dvr-type-bar { padding: 12px 16px 14px; border-radius: 14px; }
+.dvr-type-head { margin-bottom: 10px; font-size: 13px; }
+.dvr-type-opts .p-seg { padding: 3px; border-radius: 11px; }
+.dvr-type-opts .p-seg__opt { min-height: 34px; min-width: 104px; padding: 0 16px; font-size: 13px; border-radius: 8px; }
+.dvr-type-bar--chip .dvr-chip, .dvr-type-opts { animation: none; }

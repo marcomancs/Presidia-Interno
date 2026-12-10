@@ -373,7 +373,8 @@ const App = (() => {
       if (window.TM) {
         const _g = state.jsonRaw?.ciclo_lavoro?.gruppi;
         TM.cliente(name === 'home' || name === 'config' ? '' : (state.currentClient?.name || ''),
-                   Array.isArray(_g) ? _g.length : 0, parseInt(state.jsonRaw?.anagrafica?.num_lavoratori) || 0);
+                   Array.isArray(_g) ? _g.length : 0, parseInt(state.jsonRaw?.anagrafica?.num_lavoratori) || 0,
+                   state.currentClient?.json_path || '');
         TM.vista(name === 'form' ? 'cap:' + state.currentChapter : name);
       }
     } catch (e) {}
@@ -790,10 +791,11 @@ const App = (() => {
   function driveIndietro() { driveSt.cliente = null; driveSt.sedi = null; driveSt.err = ''; _renderDrive(); }
   async function driveScarica(fid, nome, ckid) {
     showLoading(ckid ? 'Download del JSON e della checklist…' : 'Download del JSON…');
-    let res; try { res = await call('drive_scarica', fid, nome, driveSt.tipo, ckid || ''); } finally { hideLoading(); }
-    if (!res || res.error) { toast(res?.error || 'Download non riuscito', 'error', 7000); return; }
+    let res; try { res = await call('drive_scarica', fid, nome, driveSt.tipo, ckid || ''); } catch (e) { res = { error: String(e) }; }
+    if (!res || res.error) { hideLoading(); toast(res?.error || 'Download non riuscito', 'error', 7000); return; }
+    showLoading('Apertura del cliente…');
     driveChiudi();
-    handleJsonLoaded(res);
+    try { await handleJsonLoaded(res); } finally { setTimeout(hideLoading, 150); }
   }
   function _escD(s) { return String(s ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
   function _dataIt(iso) {
@@ -1151,6 +1153,22 @@ const App = (() => {
   const _CHEVRON_DOWN = '<svg class="dvr-chip-ch" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
   const _CHEVRON_UP = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>';
 
+  // Cambio di stato (chip ⇄ esteso) con altezza animata: niente salto del contenuto sottostante.
+  function _renderDvrTypeBarAnim(client) {
+    const bar = document.getElementById('dvr-type-bar');
+    if (!bar || bar.style.display === 'none') { _renderDvrTypeBar(client); return; }
+    const h0 = bar.offsetHeight;
+    _renderDvrTypeBar(client);
+    const h1 = bar.offsetHeight;
+    if (!h0 || h0 === h1) return;
+    bar.style.overflow = 'hidden'; bar.style.height = h0 + 'px'; bar.style.transition = 'none';
+    void bar.offsetHeight;
+    bar.style.transition = 'height .26s cubic-bezier(.4,0,.2,1)'; bar.style.height = h1 + 'px';
+    const fine = () => { bar.style.height = ''; bar.style.overflow = ''; bar.style.transition = ''; bar.removeEventListener('transitionend', fine); };
+    bar.addEventListener('transitionend', fine);
+    setTimeout(fine, 400);
+  }
+
   function _renderDvrTypeBar(client) {
     const bar = document.getElementById('dvr-type-bar');
     if (!bar) return;
@@ -1201,7 +1219,7 @@ const App = (() => {
 
   function toggleDvrType() {
     state.dvrTypeExpanded = !state.dvrTypeExpanded;
-    if (state.currentClient) _renderDvrTypeBar(state.currentClient);
+    if (state.currentClient) _renderDvrTypeBarAnim(state.currentClient);
   }
 
   async function onPickTipoDvr(tipo) {
@@ -1212,7 +1230,7 @@ const App = (() => {
     if (DVR_SECTIONS.includes(state.clientSection)) {
       state.dvrTypeExpanded = false;
     }
-    _renderDvrTypeBar(state.currentClient);
+    _renderDvrTypeBarAnim(state.currentClient);
     const jp = state.currentClient.json_path;
     if (jp) {
       try {
@@ -1225,6 +1243,8 @@ const App = (() => {
       } catch (e) {}
     }
     // Propaga: cambiando tipo cambia la struttura di capitoli e allegati.
+    // (dopo l'animazione di chiusura, così la pagina non scatta)
+    await new Promise(r => setTimeout(r, 280));
     try {
       await renderChaptersList(state.currentClient);
       _renderChapterFilterBar(state.currentClient);
@@ -1708,27 +1728,31 @@ const App = (() => {
     try { const r = await call('get_piano_tecnico', jp); tec = (r && r.tecnico) || {}; } catch (e) {}
     state.pianoTecnico = tec;
     box.innerHTML =
-      `<div class="piano-panel" style="display:block">
-        <div class="piano-head"><b>Piano di intervento</b>
-         <span class="piano-hint">Copia i PDF e compila le checklist: 01_A (ragione sociale + tecnico), DPI (come Allegato 31), Segnaletica (come Allegato 32, usa la maschera negli Allegati), Antincendio (come Allegato 33). Le tabelle "Disponibilità" dei registri non vengono toccate.</span></div>
-       <div class="piano-tec">
-         <input class="piano-in" type="text" placeholder="Tecnico dedicato (Nome Cognome)" value="${escAttr(tec.nome||'')}" oninput="App.onPianoTecnico('nome', this.value)">
-         <input class="piano-in" type="text" placeholder="Telefono" value="${escAttr(tec.telefono||'')}" oninput="App.onPianoTecnico('telefono', this.value)">
-         <input class="piano-in" type="text" placeholder="Email" value="${escAttr(tec.email||'')}" oninput="App.onPianoTecnico('email', this.value)">
-       </div>
-       <div class="piano-tec">
-         <input class="piano-in" type="text" placeholder="Safety Account (Nome Cognome)" value="${escAttr(tec.sa_nome||'')}" oninput="App.onPianoTecnico('sa_nome', this.value)">
-         <input class="piano-in" type="text" placeholder="Safety Account — Telefono" value="${escAttr(tec.sa_telefono||'')}" oninput="App.onPianoTecnico('sa_telefono', this.value)">
-         <input class="piano-in" type="text" placeholder="Safety Account — Email" value="${escAttr(tec.sa_email||'')}" oninput="App.onPianoTecnico('sa_email', this.value)">
-       </div>
-       ${_estintoriPesoHtml(tec)}
-       <div class="piano-head" style="margin-top:14px"><b>Interventi del Piano (01_A)</b>
-         <span class="piano-hint">Gli interventi sono scelti in automatico dal JSON: puoi includerli o toglierli e correggere i dati.</span></div>
-       <div id="piano-interventi"><div class="piano-head">Analisi in corso…</div></div>
-       <div class="piano-actions">
-         <button class="alg-btn alg-btn--solid" onclick="App.generaPiano()">Genera cartella Piano di intervento</button>
-       </div>
-       <div id="piano-results" class="alg-results"></div>
+      `<div class="pj-wrap">
+        <div class="alg-head">
+          <div><div class="alg-title">Piano di intervento</div>
+            <div class="alg-sub">Genera la cartella del Piano: il modello 01_A compilato con gli interventi, più le checklist DPI, Segnaletica e Antincendio. Le tabelle «Disponibilità» dei registri non vengono toccate.</div></div>
+          <div class="alg-head-actions"><button class="alg-btn alg-btn--solid pj-gen" onclick="App.generaPiano()">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            Genera cartella Piano di intervento</button></div>
+        </div>
+
+        <div class="pj-step"><span class="pj-num">1</span><div><b>Dati da compilare</b><small>Referenti che compaiono nel documento e dati per le checklist.</small></div></div>
+        <div class="pj-card"><div class="pj-card-h">Consulente tecnico dedicato</div>
+          <div class="pj-grid"><label class="pj-f"><span>Nome e cognome</span><input class="piano-in" type="text" placeholder="Nome Cognome" value="${escAttr(tec.nome||'')}" oninput="App.onPianoTecnico('nome', this.value)"></label> <label class="pj-f"><span>Telefono</span><input class="piano-in" type="text" placeholder="" value="${escAttr(tec.telefono||'')}" oninput="App.onPianoTecnico('telefono', this.value)"></label> <label class="pj-f"><span>Email</span><input class="piano-in" type="text" placeholder="" value="${escAttr(tec.email||'')}" oninput="App.onPianoTecnico('email', this.value)"></label></div></div>
+        <div class="pj-card"><div class="pj-card-h">Safety Account</div>
+          <div class="pj-grid"><label class="pj-f"><span>Nome e cognome</span><input class="piano-in" type="text" placeholder="Nome Cognome" value="${escAttr(tec.sa_nome||'')}" oninput="App.onPianoTecnico('sa_nome', this.value)"></label> <label class="pj-f"><span>Telefono</span><input class="piano-in" type="text" placeholder="" value="${escAttr(tec.sa_telefono||'')}" oninput="App.onPianoTecnico('sa_telefono', this.value)"></label> <label class="pj-f"><span>Email</span><input class="piano-in" type="text" placeholder="" value="${escAttr(tec.sa_email||'')}" oninput="App.onPianoTecnico('sa_email', this.value)"></label></div></div>
+        ${_estintoriPesoHtml(tec) ? `<div class="pj-card"><div class="pj-card-h">Estintori (checklist 06)</div>${_estintoriPesoHtml(tec)}</div>` : ''}
+
+        <div class="pj-sep"></div>
+
+        <div class="pj-step"><span class="pj-num">2</span><div><b>Interventi del Piano (modello 01_A)</b><small>Scelti in automatico dal JSON: spunta per includere o togliere un intervento, apri la riga per correggere i dati.</small></div></div>
+        <div id="piano-interventi" class="pj-list"><div class="lett-empty">Analisi in corso…</div></div>
+
+        <div class="pj-foot"><button class="alg-btn alg-btn--solid pj-gen" onclick="App.generaPiano()">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            Genera cartella Piano di intervento</button></div>
+        <div id="piano-results" class="alg-results"></div>
       </div>`;
     _pianoInterventi();
   }
@@ -2122,22 +2146,8 @@ const App = (() => {
     if (clb) {
       clb.querySelectorAll('.warn-tri').forEach(n => n.remove());
     }
-    box.innerHTML = `
-      <div class="cd-phase ${s1cls}" onclick="App.showClientWarn()">
-        <span class="cd-phase-n">1</span>
-        <span class="cd-phase-l">Controlla i dati${nAvv ? `<span class="warn-tri" title="${nAvv} incongruenze">${_WARN_TRI}</span>` : ''}</span>
-        <span class="cd-phase-v">${s1txt}</span>
-      </div>
-      <div class="cd-phase active">
-        <span class="cd-phase-n">2</span>
-        <span class="cd-phase-l">Compila i capitoli</span>
-        <span class="cd-phase-v">${done}/${total}</span>
-      </div>
-      <div class="cd-phase ${s3cls}" ${allDone ? `onclick="App.compileAllToFolder('all')"` : ''}>
-        <span class="cd-phase-n">3</span>
-        <span class="cd-phase-l">Genera il DVR</span>
-        <span class="cd-phase-v">${s3txt}</span>
-      </div>`;
+    box.innerHTML = '';   // i 3 passi (Controlla i dati / Compila i capitoli / Genera il DVR) sono stati tolti: creavano confusione
+    box.style.display = 'none';
   }
 
   // Barra filtri dei capitoli + pulsante "Continua".
@@ -2366,7 +2376,7 @@ const App = (() => {
     let avvisi = [];
     try { avvisi = await call('controlla_dati', path) || []; } catch (e) { avvisi = []; }
     box.innerHTML = _wxBox(avvisi, 'client-warn-list', 'cw-chevron', 'toggleClientWarn',
-      '<div class="wx-foot"><button class="btn btn-outline btn-sm" onclick="App.openChecklist()">Apri la checklist dati</button></div>');
+      '');
     _wxBind(box, false);
   }
 
@@ -2404,8 +2414,7 @@ const App = (() => {
     showLoading('Lettura JSON…');
     await _strumentiCarica();
     const res = await call('load_json_from_path', state.currentClient.json_path);
-    hideLoading();
-    if (!res || res.error) { toast(res?.error || 'Errore lettura JSON', 'error'); return; }
+    if (!res || res.error) { hideLoading(); toast(res?.error || 'Errore lettura JSON', 'error'); return; }
     state.jsonRaw   = res.json_raw;
     state.extracted = res.extracted;
 
@@ -2415,7 +2424,6 @@ const App = (() => {
     // apribile/modificabile dal back office).
     showLoading('Valutazione campi…');
     const assessment = await call('evaluate_fields', chapterId, res.json_raw, _usaTemplateCap(chapterId), forceEdit);
-    hideLoading();
     state.autoFields   = assessment?.auto || {};
     state.manualFields = assessment?.manual || [];
     state.tablePrefill = assessment?.table_prefill || {};
@@ -2429,7 +2437,7 @@ const App = (() => {
       if (direction === 'backward') {
         const _prevId = _currIdx > 0 ? _active[_currIdx - 1] : null;
         if (_prevId) await startChapter(_prevId, null, 'backward');
-        else await goBackFromForm(true);
+        else { hideLoading(); await goBackFromForm(true); }
         return;
       }
 
@@ -2448,7 +2456,7 @@ const App = (() => {
       const _upd = state.history.find(c => c.json_path === state.currentClient?.json_path);
       if (_upd) { state.currentClient = _upd; }
       const _nextId = _active[_currIdx + 1];
-      await openChapterForm(chapterId, state.currentClient.name, true, null);
+      try { await openChapterForm(chapterId, state.currentClient.name, true, null); } finally { hideLoading(); }
       return;
     }
 
@@ -2463,7 +2471,7 @@ const App = (() => {
       if (_saved && typeof _saved === 'object') savedFormData = _saved;
     }
 
-    openChapterForm(chapterId, state.currentClient.name, true, savedFormData);
+    try { await openChapterForm(chapterId, state.currentClient.name, true, savedFormData); } finally { hideLoading(); }
   }
 
   async function recompileChapter(chapterId) {
@@ -3064,22 +3072,27 @@ const App = (() => {
   }
 
   // Icona e colore della sezione dal titolo (stessa logica a colori del Cap2); se non riconosciuto, a rotazione
-  function _secStile(titolo, i) {
-    const t = String(titolo || '').toLowerCase();
-    const R = [
-      [/chimic|sostanz|prodott|agent|cancerog|biolog|amianto|vernic/, 'amber', 'flask'],
-      [/rischi|rumore|vibraz|incendio|emergenz|pericol|valutazion/, 'red', 'alert'],
-      [/dpi|protezione|sicurezza|prevenzion|segnaletic|procedur|misure|prescrizion/, 'green', 'shield'],
-      [/lavorator|gruppo|gruppi|soci|datore|addett|persone|personale|squadra|formazione|rls|rspp|medico/, 'blue', 'users'],
-      [/attrezzatur|impiant|macchin|strument|mezzi|elettric|termic/, 'green', 'tool'],
-      [/luogh|local|sede|ambient|edific|stabil|anagraf|azienda|ditta|attivit/, 'blue', 'building'],
-      [/document|verbal|data|date|nomina|registro|allegat/, 'amber', 'file_text'],
-      [/fasi|ciclo|lavorazion|process/, 'blue', 'layers'],
-    ];
-    for (const [re, tone, icon] of R) if (re.test(t)) return { tone, icon };
-    const rot = [['blue', 'file_text'], ['green', 'check'], ['amber', 'info']];
-    const x = rot[(i || 0) % rot.length]; return { tone: x[0], icon: x[1] };
+  // Un colore = un argomento. Ogni argomento ha il SUO colore, mai condiviso con un altro
+  // (DPI verde, rischi rosso, chimico arancio, gruppi viola, ...). Vedi .sec--<tono> in style.css.
+  const _TOPICS = [
+    [/da completare/,                                           'todo',   'info'],
+    [/\bdpi\b|dispositiv/,                                      'dpi',    'shield'],
+    [/segnalet/,                                                'segn',   'alert'],
+    [/chimic|sostanz|prodott|agent|cancerog|biolog|amianto|vernic|\bsds\b|schede di sicurezza/, 'chim', 'flask'],
+    [/gruppo|gruppi|lavorator|persone|personale|squadra|formazione|rls|rspp|medico|addett|soci|datore|occupanti/, 'gruppi', 'users'],
+    [/rischi|rumore|vibraz|incendio|emergenz|pericol|valutazion|classificazione/, 'rischi', 'alert'],
+    [/misure|prevenzion|protezione|prescrizion|procedur|sicurezza|strategia|eliminazione|idoneit/, 'misure', 'shield'],
+    [/attrezzatur|impiant|macchin|strument|mezzi|elettric|termic|aerauli|cantieri/, 'attr', 'tool'],
+    [/fasi|ciclo|lavorazion|process|movimentaz|movimenti/,      'fasi',   'layers'],
+    [/document|verbal|\bdata\b|\bdate\b|nomina|registro|allegat|informazioni del tecnico/, 'doc', 'file_text'],
+    [/luogh|local|sede|ambient|edific|stabil|anagraf|azienda|ditta|attivit|contesto/, 'az', 'building'],
+  ];
+  function _secTopic(titolo, icona) {
+    const t = String(titolo || '').toLowerCase().replace(/<[^>]*>/g, '');
+    for (const [re, tone, icon] of _TOPICS) if (re.test(t)) return { tone, icon };
+    return { tone: 'neutro', icon: icona || 'file_text' };
   }
+  function _secStile(titolo) { return _secTopic(titolo); }
 
   function buildField(fd, prefill, delay) {
     const wrap = document.createElement('div');
@@ -3955,6 +3968,7 @@ const App = (() => {
 
   // Sezione con icona e colore (tone: blue | green | amber | red) — per capitoli lunghi (Cap2, Cap14…)
   function _sec(tone, icon, title, hint, body) {
+    ({ tone, icon } = _secTopic(title, icon));
     return `<section class="sec sec--${tone}">
       <header class="sec__hd">
         <span class="sec__ic">${ic(icon, 16)}</span>
@@ -3966,6 +3980,7 @@ const App = (() => {
 
   // Apertura/chiusura di una sezione colorata quando il contenuto è già scritto in linea
   function _secOpen(tone, icon, title, hint) {
+    ({ tone, icon } = _secTopic(title, icon));
     return `<section class="sec sec--${tone}">
       <header class="sec__hd">
         <span class="sec__ic">${ic(icon, 16)}</span>
@@ -5791,16 +5806,7 @@ const App = (() => {
 
   // Intestazione colorata con icona per le sezioni del Cap20 (stesso stile del Cap2)
   function _c20Open(titolo) {
-    const t = titolo.toLowerCase();
-    let tone = 'blue', icon = 'file_text';
-    if (/da completare/.test(t)) { tone = 'amber'; icon = 'info'; }
-    else if (/strategia|eliminazione|idoneit/.test(t)) { tone = 'green'; icon = 'shield'; }
-    else if (/^a —|pericoli/.test(t)) { tone = 'amber'; icon = 'flask'; }
-    else if (/^b —|contesto/.test(t)) { tone = 'blue'; icon = 'building'; }
-    else if (/^c —|occupanti|formazione/.test(t)) { tone = 'blue'; icon = 'users'; }
-    else if (/^d —|beni/.test(t)) { tone = 'amber'; icon = 'layers'; }
-    else if (/classificazione|emergenza/.test(t)) { tone = 'red'; icon = 'alert'; }
-    else if (/cantieri/.test(t)) { tone = 'green'; icon = 'tool'; }
+    const { tone, icon } = _secTopic(titolo, 'file_text');
     return `<div class="c20-section sec sec--${tone}"><div class="sec__hd"><span class="sec__ic">${ic(icon, 16)}</span><span class="sec__tt"><b>${escHtml(titolo)}</b></span></div>`;
   }
 
@@ -10545,10 +10551,15 @@ const App = (() => {
   function showLoading(msg = 'Caricamento…') {
     if (state.navigating) return;   // passaggio tra capitoli: nessun lampo di overlay
     document.getElementById('loading-msg').textContent = msg;
-    document.getElementById('loading-overlay').classList.add('visible');
+    const ov = document.getElementById('loading-overlay');
+    if (ov.classList.contains('visible') || _loadT) return;
+    // compare solo se l'operazione dura più di ~150 ms: niente lampo per quelle veloci
+    _loadT = setTimeout(() => { _loadT = null; ov.classList.add('visible'); }, 150);
   }
+  let _loadT = null;
 
   function hideLoading() {
+    if (_loadT) { clearTimeout(_loadT); _loadT = null; }
     document.getElementById('loading-overlay').classList.remove('visible');
   }
 
