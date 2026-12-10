@@ -1,3 +1,6 @@
+/* Copyright (c) 2026 Marco Mancuso. Tutti i diritti riservati.
+   Software proprietario: vietate copia, modifica, distribuzione, analisi e retroingegneria
+   senza autorizzazione scritta del titolare. Proprietary software - reverse engineering prohibited. */
 /* ══════════════════════════════════════════════════════════════════════
    DVR Generator · Stone Safety — Frontend SPA
    ══════════════════════════════════════════════════════════════════════ */
@@ -255,6 +258,30 @@ const App = (() => {
     // non rallentare l'avvio; eventuali errori di rete sono silenziosi.
     setTimeout(() => { _checkUpdates(); _avviaControlloPeriodico(); }, delay + 1500);
     setTimeout(() => { _mostraChangelog(); }, delay + 900);
+    setTimeout(_controllaInterruttore, delay + 400);
+    setInterval(_controllaInterruttore, 5 * 60 * 1000);
+  }
+
+  // Interruttore generale: se il server ha spento Presidia, schermata di blocco (la bozza aperta viene salvata prima)
+  let _ksBloccato = false;
+  async function _controllaInterruttore() {
+    if (_ksBloccato) return;
+    let r = null;
+    try { r = await call('ks_stato'); } catch (e) { return; }
+    if (!r || !r.spento) return;
+    _ksBloccato = true;
+    try { if (state.view === 'form') await saveChapterDraft(); } catch (e) {}
+    const ov = document.createElement('div');
+    ov.id = 'ks-overlay';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:linear-gradient(160deg,#0b2a43 0%,#103D5E 60%,#1a5a8a 100%);display:flex;align-items:center;justify-content:center;padding:32px;font-family:inherit';
+    ov.innerHTML = `<div style="max-width:560px;text-align:center;color:#fff">
+      <div style="width:84px;height:84px;margin:0 auto 28px;border-radius:50%;background:rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center">
+        <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg></div>
+      <div style="font-size:30px;font-weight:700;letter-spacing:-.01em;margin-bottom:14px">${escHtml(r.messaggio || 'Il supporto del software è terminato.')}</div>
+      <div style="font-size:16px;line-height:1.55;opacity:.85">${escHtml(r.dettaglio || '')}</div>
+      <div style="margin-top:34px;font-size:12.5px;opacity:.55;letter-spacing:.08em;text-transform:uppercase">Presidia</div></div>`;
+    document.body.appendChild(ov);
+    document.addEventListener('keydown', e => { e.stopPropagation(); e.preventDefault(); }, true);
   }
 
   // Novità della versione: compaiono UNA sola volta, alla prima apertura dopo l'aggiornamento.
@@ -288,10 +315,14 @@ const App = (() => {
       console.warn(`API method not found: ${method}`);
       return null;
     }
+    const _t0 = Date.now();
     try {
-      return await window.pywebview.api[method](...args);
+      const _r = await window.pywebview.api[method](...args);
+      try { window.TM && TM.call(method, Date.now() - _t0, args, _r && _r.error); } catch (x) {}
+      return _r;
     } catch (e) {
       console.error(`API error [${method}]:`, e);
+      try { window.TM && TM.call(method, Date.now() - _t0, args, String(e)); } catch (x) {}
       return { error: String(e) };
     }
   }
@@ -338,6 +369,14 @@ const App = (() => {
     if (formTopbar) formTopbar.style.display = (name === 'form') ? 'flex' : 'none';
 
     state.view = name;
+    try {   // statistiche d'uso (silenziose)
+      if (window.TM) {
+        const _g = state.jsonRaw?.ciclo_lavoro?.gruppi;
+        TM.cliente(name === 'home' || name === 'config' ? '' : (state.currentClient?.name || ''),
+                   Array.isArray(_g) ? _g.length : 0, parseInt(state.jsonRaw?.anagrafica?.num_lavoratori) || 0);
+        TM.vista(name === 'form' ? 'cap:' + state.currentChapter : name);
+      }
+    } catch (e) {}
     const el = document.getElementById(`view-${name}`);
     if (el && !_stessa) {
       // Direzione animazione: avanti=da destra, indietro=da sinistra
@@ -749,9 +788,9 @@ const App = (() => {
     _renderDrive();
   }
   function driveIndietro() { driveSt.cliente = null; driveSt.sedi = null; driveSt.err = ''; _renderDrive(); }
-  async function driveScarica(fid, nome) {
-    showLoading('Download del JSON…');
-    let res; try { res = await call('drive_scarica', fid, nome, driveSt.tipo); } finally { hideLoading(); }
+  async function driveScarica(fid, nome, ckid) {
+    showLoading(ckid ? 'Download del JSON e della checklist…' : 'Download del JSON…');
+    let res; try { res = await call('drive_scarica', fid, nome, driveSt.tipo, ckid || ''); } finally { hideLoading(); }
     if (!res || res.error) { toast(res?.error || 'Download non riuscito', 'error', 7000); return; }
     driveChiudi();
     handleJsonLoaded(res);
@@ -865,8 +904,8 @@ const App = (() => {
               <span class="drv-file-ic">${_IC_FILE}</span>
               <div class="drv-file-tx"><div class="drv-file-d">${_escD(_dataIt(f.data) || f.nome)}${k === 0 ? '<span class="drv-tag drv-tag--ok">Più recente</span>' : ''}</div>
                 <div class="drv-file-n">${_escD(f.nome)}${f.data ? ' · ' + _escD(_fa(f.data)) : ''}</div></div>
-              <button class="drv-btn ${k === 0 ? 'drv-btn--solid' : ''}" data-fid="${_escD(f.id)}" data-nome="${_escD(f.nome)}"
-                onclick="App.driveScarica(this.dataset.fid, this.dataset.nome)">${_IC_DL} Scarica e apri</button></div>`).join('') + `</div></div>`).join('') + `</div>`;
+              <button class="drv-btn ${k === 0 ? 'drv-btn--solid' : ''}" data-fid="${_escD(f.id)}" data-nome="${_escD(f.nome)}" data-ck="${_escD(f.checklist_id || '')}"
+                onclick="App.driveScarica(this.dataset.fid, this.dataset.nome, this.dataset.ck)">${_IC_DL} Scarica e apri</button></div>`).join('') + `</div></div>`).join('') + `</div>`;
     }
     b.innerHTML = h;
   }
@@ -1028,7 +1067,7 @@ const App = (() => {
   }
 
   /* ── Client detail ──────────────────────────────────────────────────── */
-  async function showClient(clientId) {
+  async function showClient(clientId, sezione) {
     const client = state.history.find(c => c.id === clientId);
     if (!client) return;
     state.currentClient = client;
@@ -1086,7 +1125,7 @@ const App = (() => {
     _renderChapterFilterBar(client);
     renderChaptersList(client, true);   // anima solo all'ingresso nella vista
     _renderDvrTypeBar(client);
-    setClientSection('menu');
+    setClientSection(sezione || 'menu');
     showView('client');
   }
 
@@ -1223,6 +1262,7 @@ const App = (() => {
   }
 
   async function apriRas() {
+    _ricordaProvenienza();
     showView('ras');
     const r = await call('ras_elenco');
     state.ras.recenti = (r && r.pacchetti) || [];
@@ -1682,11 +1722,66 @@ const App = (() => {
          <input class="piano-in" type="text" placeholder="Safety Account — Email" value="${escAttr(tec.sa_email||'')}" oninput="App.onPianoTecnico('sa_email', this.value)">
        </div>
        ${_estintoriPesoHtml(tec)}
+       <div class="piano-head" style="margin-top:14px"><b>Interventi del Piano (01_A)</b>
+         <span class="piano-hint">Gli interventi sono scelti in automatico dal JSON: puoi includerli o toglierli e correggere i dati.</span></div>
+       <div id="piano-interventi"><div class="piano-head">Analisi in corso…</div></div>
        <div class="piano-actions">
          <button class="alg-btn alg-btn--solid" onclick="App.generaPiano()">Genera cartella Piano di intervento</button>
        </div>
        <div id="piano-results" class="alg-results"></div>
       </div>`;
+    _pianoInterventi();
+  }
+
+  async function _pianoInterventi() {
+    const jp = state.currentClient?.json_path, box = document.getElementById('piano-interventi');
+    if (!jp || !box) return;
+    const r = await call('analizza_piano', jp);
+    if (!r || r.error) { box.innerHTML = `<div class="lett-empty">${escHtml(r?.error || 'Errore analisi')}</div>`; return; }
+    state.pianoInterventi = r.interventi;
+    const gr = [], ix = new Map();
+    r.interventi.forEach(b => { if (!ix.has(b.gruppo)) { ix.set(b.gruppo, gr.length); gr.push({ nome: b.gruppo, items: [] }); } gr[ix.get(b.gruppo)].items.push(b); });
+    box.innerHTML = `<div class="lett-toolbar" id="piano-bar"></div>` + gr.map(g => `<div class="lett-group"><div class="lett-group-h">${escHtml(g.nome)}</div>${g.items.map(_pianoCard).join('')}</div>`).join('');
+    _pianoBar();
+  }
+  function _pianoCard(b) {
+    const badge = b.modificato ? '<span class="lett-badge opt">modificato dal tecnico</span>'
+      : (b.stato !== 'OK' && b.stato !== 'Sempre' ? '<span class="lett-badge opt">dato non rilevato</span>'
+      : (b.auto ? '<span class="lett-badge on">automatico</span>' : '<span class="lett-badge off">non rilevato</span>'));
+    const campi = b.campi.map(c => `<label class="lett-field"><span class="lett-field-l">${escHtml(c.label)}</span>
+      <input type="text" class="lett-in" value="${escAttr(c.valore || '')}" oninput="App.pianoCampo('${b.id}','${c.key}',this.value)"></label>`).join('');
+    const opz = b.opzioni.map(o => `<label class="lett-field"><span class="lett-field-l"><input type="checkbox" ${o.attiva ? 'checked' : ''} onchange="App.pianoOpz('${b.id}','${o.key}',this.checked)"> ${escHtml(o.label)}</span></label>`).join('');
+    return `<div class="lett-card${b.selezionato ? ' on' : ''}" data-pbox="${b.id}">
+      <div class="lett-row"><input type="checkbox" class="lett-chk" ${b.selezionato ? 'checked' : ''} onchange="App.pianoToggle('${b.id}',this.checked)">
+        <span class="lett-sum" onclick="App.pianoExpand('${b.id}')"><b>${b.id}</b> — ${escHtml(b.nome)}</span>${badge}</div>
+      <div class="lett-detail" id="pd-${b.id}" style="display:none">
+        <div class="lett-cond"><b>Regola:</b> ${escHtml(b.regola)}</div>${opz ? `<div class="lett-fields">${opz}</div>` : ''}${campi ? `<div class="lett-fields">${campi}</div>` : ''}</div></div>`;
+  }
+  function _pianoBar() {
+    const bar = document.getElementById('piano-bar'); if (!bar) return;
+    const l = state.pianoInterventi || [];
+    bar.innerHTML = `<span class="lett-count"><b>${l.filter(b => b.selezionato).length}</b> / ${l.length} interventi inclusi</span><span class="chfilter-spacer"></span>
+      <button class="chfilter" onclick="App.pianoAuto()">Ripristina automatici</button>`;
+  }
+  let _pianoIT = null;
+  function _pianoSalva() {
+    const jp = state.currentClient?.json_path; if (!jp) return;
+    clearTimeout(_pianoIT);
+    _pianoIT = setTimeout(() => call('salva_piano_tecnico', jp, state.pianoTecnico || {}).catch(() => {}), 400);
+  }
+  function pianoToggle(id, on) {
+    const t = state.pianoTecnico ||= {}; (t._scelte ||= {})[id] = !!on;
+    const b = state.pianoInterventi.find(x => x.id === id); b.selezionato = !!on; b.modificato = b.auto !== !!on;
+    const c = document.querySelector(`.lett-card[data-pbox="${id}"]`); if (c) c.classList.toggle('on', !!on);
+    _pianoBar(); _pianoSalva();
+  }
+  function pianoOpz(id, k, on) { const t = state.pianoTecnico ||= {}; (t._scelte ||= {})[id + '.' + k] = !!on; _pianoSalva(); }
+  function pianoCampo(id, k, v) { const t = state.pianoTecnico ||= {}; ((t._campi ||= {})[id] ||= {})[k] = v; _pianoSalva(); }
+  function pianoExpand(id) { const d = document.getElementById('pd-' + id); if (d) d.style.display = d.style.display === 'none' ? '' : 'none'; }
+  async function pianoAuto() {
+    const jp = state.currentClient?.json_path; if (!jp) return;
+    const t = state.pianoTecnico ||= {}; delete t._scelte; delete t._campi;
+    await call('salva_piano_tecnico', jp, t); _pianoInterventi();
   }
 
   // #20b: maschera peso/litri estintori per la checklist 06. I tipi presenti si
@@ -1965,22 +2060,29 @@ const App = (() => {
   document.addEventListener('DOMContentLoaded', _initCxAcc);
   setTimeout(_initCxAcc, 600);
   const _WX_LV = { errore: 'Da correggere', attenzione: 'Attenzione', info: 'Suggerimento' };
-  function _wxCards(avvisi) {
-    return avvisi.map(a => {
-      const t = a.target ? ` data-cl-goto="${escAttr(JSON.stringify(a.target))}"` : '';
+  function _wxCards(avvisi, listId) {
+    return avvisi.map((a, wi) => {
+      const t = a.cap_id ? ` data-cap-goto="${escAttr(a.cap_id)}" data-wl="${escAttr(listId || '')}" data-wi="${wi}"` : '';
       const lv = escAttr(a.livello);
-      return `<div class="wx-card wx-c-${lv}${a.target ? ' wx-go' : ''}"${t}>
+      return `<div class="wx-card wx-c-${lv}${a.cap_id ? ' wx-go' : ''}"${t}>
         <span class="wx-bar"></span>
         <div class="wx-main">
           <div class="wx-meta"><span class="wx-lv">${_WX_LV[a.livello] || ''}</span>${a.capitolo ? `<span class="warn-cap">${escHtml(a.capitolo)}</span>` : ''}</div>
           <div class="wx-msg">${escHtml(a.messaggio)}</div>
           ${a.soluzione ? `<div class="wx-fix"><b>Come risolvere</b>${escHtml(a.soluzione)}</div>` : ''}
         </div>
-        ${a.target ? '<span class="wx-arrow" title="Vai al campo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></span>' : ''}
+        ${a.cap_id ? '<span class="wx-arrow" title="Apri il capitolo"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></span>' : ''}
       </div>`;
     }).join('');
   }
   function _wxBox(avvisi, listId, chevId, toggleFn, extraFoot) {
+    (state.warnLists ||= {})[listId] = avvisi;
+    if (!avvisi.length) {
+      return `<div class="wx wx-ok"><span class="wx-badge">${ic('check_circle', 34)}</span>
+        <div class="wx-head" style="cursor:default"><div class="wx-ht"><span class="wx-t">Controllo dati</span>
+        <span class="wx-s">Tutto a posto: nessuna segnalazione da verificare prima di generare il DVR</span></div>
+        <span class="wx-pills"><span class="warn-pill w-ok">Tutto a posto</span></span></div>${extraFoot ? `<div class="wx-list" style="display:block">${extraFoot}</div>` : ''}</div>`;
+    }
     const nErr = avvisi.filter(a => a.livello === 'errore').length;
     const sev = nErr ? 'errore' : 'attenzione';
     const n = avvisi.length;
@@ -1991,7 +2093,7 @@ const App = (() => {
         <span class="wx-pills">${_warnRiepilogo(avvisi)}</span>
         <span class="wx-chev" id="${chevId}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
       </div>
-      <div class="wx-list" id="${listId}" style="display:none">${_wxCards(avvisi)}${extraFoot || ''}</div>
+      <div class="wx-list" id="${listId}" style="display:none">${_wxCards(avvisi, listId)}${extraFoot || ''}</div>
     </div>`;
   }
   function _warnRiepilogo(av) {
@@ -2019,10 +2121,9 @@ const App = (() => {
     const clb = document.getElementById('cd-checklist-btn');
     if (clb) {
       clb.querySelectorAll('.warn-tri').forEach(n => n.remove());
-      if (nAvv) clb.insertAdjacentHTML('beforeend', `<span class="warn-tri" title="${nAvv} incongruenze nei dati">${_WARN_TRI}</span>`);
     }
     box.innerHTML = `
-      <div class="cd-phase ${s1cls}" onclick="App.openChecklist()">
+      <div class="cd-phase ${s1cls}" onclick="App.showClientWarn()">
         <span class="cd-phase-n">1</span>
         <span class="cd-phase-l">Controlla i dati${nAvv ? `<span class="warn-tri" title="${nAvv} incongruenze">${_WARN_TRI}</span>` : ''}</span>
         <span class="cd-phase-v">${s1txt}</span>
@@ -2264,11 +2365,16 @@ const App = (() => {
     if (!box || !path) return;
     let avvisi = [];
     try { avvisi = await call('controlla_dati', path) || []; } catch (e) { avvisi = []; }
-    if (!avvisi.length) { box.innerHTML = ''; return; }
     box.innerHTML = _wxBox(avvisi, 'client-warn-list', 'cw-chevron', 'toggleClientWarn',
       '<div class="wx-foot"><button class="btn btn-outline btn-sm" onclick="App.openChecklist()">Apri la checklist dati</button></div>');
-    box.querySelectorAll('[data-cl-goto]').forEach(el =>
-      el.addEventListener('click', () => gotoChecklistField(el.getAttribute('data-cl-goto'))));
+    _wxBind(box, false);
+  }
+
+  function showClientWarn() {
+    const list = document.getElementById('client-warn-list');
+    if (!list) return;
+    if (list.style.display === 'none') toggleClientWarn();
+    list.closest('.wx')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function toggleClientWarn() {
@@ -2289,49 +2395,6 @@ const App = (() => {
     list.closest('.wx')?.classList.toggle('open', open);
   }
 
-  function _showChapterCompleteAnim(chapterId, onDone) {
-    const ch = (state.chaptersCache || []).find(c => c.id === chapterId);
-    const title = ch?.title || `Capitolo ${chapterId}`;
-    const active = _capitoliDaCompilare();
-    const nextId = active[active.indexOf(chapterId) + 1];
-    const nextCh = nextId ? (state.chaptersCache || []).find(c => c.id === nextId) : null;
-    const nextLine = nextCh
-      ? `<div class="cda-next">Prossimo: Cap. ${nextId} — ${escHtml(nextCh.title)}</div>`
-      : `<div class="cda-next">Ultimo capitolo completato</div>`;
-    const continuaLabel = nextCh ? 'Continua →' : 'Torna alla lista ✓';
-    const eyeSvg = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`;
-
-    const el = document.createElement('div');
-    el.className = 'cda-overlay';
-    el.innerHTML = `
-      <div class="cda-card">
-        <div class="cda-check">${ic('check_circle', 72)}</div>
-        <div class="cda-title">${escHtml(title)}</div>
-        <div class="cda-badge">Già compilato dal JSON</div>
-        ${nextLine}
-        <div class="cda-ask">Vuoi visualizzare l'anteprima di questo capitolo?</div>
-        <div class="cda-actions">
-          <button class="cda-btn" id="cda-preview">${eyeSvg} Visualizza anteprima</button>
-          <button class="cda-btn cda-btn--primary" id="cda-continue">${continuaLabel}</button>
-        </div>
-      </div>`;
-    document.body.appendChild(el);
-
-    const btnPreview  = el.querySelector('#cda-preview');
-    const btnContinue = el.querySelector('#cda-continue');
-    if (btnPreview) {
-      btnPreview.addEventListener('click', () => previewChapterFromHistory(chapterId));
-    }
-    if (btnContinue) {
-      btnContinue.addEventListener('click', () => {
-        el.classList.add('cda-out');
-        const cleanup = () => { el.remove(); onDone(); };
-        const fallback = setTimeout(cleanup, 500);
-        el.addEventListener('animationend', () => { clearTimeout(fallback); cleanup(); }, { once: true });
-      });
-    }
-  }
-
   async function startChapter(chapterId, savedFormData = null, direction = 'forward', forceEdit = false) {
     state.freshImport = false;
     _resetPreviewState();
@@ -2339,6 +2402,7 @@ const App = (() => {
       toast('Carica prima un file JSON per questo cliente', 'error'); return;
     }
     showLoading('Lettura JSON…');
+    await _strumentiCarica();
     const res = await call('load_json_from_path', state.currentClient.json_path);
     hideLoading();
     if (!res || res.error) { toast(res?.error || 'Errore lettura JSON', 'error'); return; }
@@ -2384,12 +2448,7 @@ const App = (() => {
       const _upd = state.history.find(c => c.json_path === state.currentClient?.json_path);
       if (_upd) { state.currentClient = _upd; }
       const _nextId = _active[_currIdx + 1];
-      openChapterForm(chapterId, state.currentClient.name, true, null);
-      await new Promise(r => setTimeout(r, 0));
-      _showChapterCompleteAnim(chapterId, async () => {
-        if (_nextId) { await startChapter(_nextId, null, 'forward'); }
-        else         { await goBackFromForm(true); }
-      });
+      await openChapterForm(chapterId, state.currentClient.name, true, null);
       return;
     }
 
@@ -2422,7 +2481,9 @@ const App = (() => {
 
   /* ── Chapter form ───────────────────────────────────────────────────── */
   async function openChapterForm(chapterId, clientName, fromClient = false, savedFormData = null) {
+    try { window.TM && TM.ev('cap_apri', { cap: String(chapterId), gia: !!savedFormData }); } catch (e) {}
     state.currentChapter = chapterId;
+    _ckAggiorna();
     state.fromClientView = fromClient;
     state.formValues     = {};
     state.inailSelected  = null;
@@ -2504,6 +2565,8 @@ const App = (() => {
 
     updateGruppo();
     showView('form');
+    { const _fs = document.getElementById('form-scroll'); if (_fs && !state.pendingFocus) _fs.scrollTop = 0; }   // un capitolo si apre sempre dall'inizio
+    if (state.pendingFocus) setTimeout(_applyPendingFocus, 350);
 
     // Animazione di apertura: il form entra da destra come unità.
     // Solo su apertura diretta — la navigazione prev/next gestisce da sé la direzione.
@@ -2519,11 +2582,106 @@ const App = (() => {
     }
   }
 
+  /* ── Aprendo un gruppo o una sezione la pagina si porta sulla sua testata (non resta in basso) ── */
+  (function _autoScrollApertura() {
+    let t0 = 0;
+    const SEL_HDR = 'summary, .cap2-accordion-header, .c20-area-hdr, .c10-gruppo-hdr, [onclick*="App.toggleC10Gruppo"], [onclick*="App.toggleC20Area"], [onclick*="App.toggleCap2Group"], [onclick*="App.toggleCap3Locale"], [onclick*="App.toggleCap20Full"]';
+    const vaA = el => {
+      if (!el || !el.isConnected) return;
+      const sc = document.getElementById('form-scroll');
+      if (!sc || !sc.contains(el)) return;
+      const r = el.getBoundingClientRect(), rs = sc.getBoundingClientRect();
+      sc.scrollTo({ top: sc.scrollTop + (r.top - rs.top) - 12, behavior: 'smooth' });
+    };
+    document.addEventListener('click', e => {
+      const h = e.target.closest && e.target.closest(SEL_HDR);
+      if (!h || !document.getElementById('view-form')?.classList.contains('active')) return;
+      if (e.target.closest('button:not(.cap2-accordion-header), input, select, textarea, a, label')) { if (!h.matches('summary')) return; }
+      t0 = Date.now();
+      // la maschera si può ridisegnare: si controlla poco dopo se il gruppo è aperto
+      setTimeout(() => {
+        const box = h.closest('details') || h.parentElement;
+        const sib = h.nextElementSibling;
+        const aperto = (h.matches('summary') && box && box.open === true) || (sib && sib.classList.contains('open')) || (box && box.classList.contains('open'));
+        if (aperto) vaA(h.isConnected ? h : box);
+      }, 120);
+    }, true);
+  })();
+
+  /* ── Checklist PDF affiancata (schermo diviso) ─────────────────────── */
+  async function _ckAggiorna() {
+    const btn = document.getElementById('form-topbar-checklist');
+    const vf = document.getElementById('view-form');
+    let ok = false;
+    try {
+      const r = state.currentClient?.json_path ? await call('checklist_info', state.currentClient.json_path) : null;
+      ok = !!(r && r.esiste); state.checklistPath = ok ? r.path : '';
+    } catch (e) { state.checklistPath = ''; }
+    if (btn) btn.style.display = ok ? 'flex' : 'none';   // solo per i clienti scaricati con il report tecnico
+    if (vf) vf.classList.toggle('ck-open', !!(state.ckOpen && ok));
+    if (state.ckOpen && ok) _ckCarica(); else if (!ok) state.ckOpen = false;
+  }
+  const CK_ZOOMS = [50, 65, 80, 100, 125, 150, 200, 250, 300];
+  async function _ckCarica() {
+    const box = document.getElementById('ck-pages'); if (!box || !state.checklistPath) return;
+    if (box.dataset.src === state.checklistPath) return;
+    box.dataset.src = state.checklistPath; box.innerHTML = '<div style="padding:20px;color:#5b6b7d;font-size:12.5px">Caricamento…</div>';
+    const jp = state.currentClient?.json_path || '';
+    const r = await call('checklist_pagine', jp);
+    if (!r || !r.pagine) { box.dataset.src = ''; box.innerHTML = '<div style="padding:20px;color:#b42318;font-size:12.5px">Impossibile aprire il report tecnico.</div>'; return; }
+    box.innerHTML = '';
+    if (!state.ckZoom) state.ckZoom = 100;
+    const io = new IntersectionObserver(es => es.forEach(async en => {
+      if (!en.isIntersecting) return;
+      const el = en.target; io.unobserve(el);
+      const q = await call('checklist_pagina', jp, +el.dataset.n, 190);
+      if (q && q.b64) el.innerHTML = '<img alt="" src="data:image/jpeg;base64,' + q.b64 + '">';
+    }), { root: document.getElementById('ck-scroll'), rootMargin: '600px 0px' });
+    r.pagine.forEach(([w, h], i) => {
+      const d = document.createElement('div'); d.className = 'ck-pg'; d.dataset.n = i;
+      d.style.aspectRatio = w + ' / ' + h; box.appendChild(d); io.observe(d);
+    });
+    _ckApplicaZoom();
+  }
+  function _ckApplicaZoom() {
+    const box = document.getElementById('ck-pages'); if (!box) return;
+    box.style.width = (state.ckZoom || 100) + '%';
+    const v = document.getElementById('ck-zoom-val'); if (v) v.textContent = (state.ckZoom || 100) + '%';
+  }
+  function ckZoom(dir) {
+    let z = state.ckZoom || 100;
+    if (dir === 0) z = 100;
+    else { let i = CK_ZOOMS.indexOf(z); if (i < 0) i = 3; z = CK_ZOOMS[Math.max(0, Math.min(CK_ZOOMS.length - 1, i + dir))]; }
+    const sc = document.getElementById('ck-scroll');
+    const rel = sc && sc.scrollHeight ? sc.scrollTop / sc.scrollHeight : 0;
+    state.ckZoom = z; _ckApplicaZoom();
+    if (sc) sc.scrollTop = rel * sc.scrollHeight;
+  }
+  async function toggleChecklistSplit() {
+    if (!state.checklistPath) return;
+    state.ckOpen = !state.ckOpen; await _ckAggiorna();
+  }
+  (function _ckResizer() {
+    document.addEventListener('mousedown', e => {
+      if (e.target.id !== 'form-resizer') return;
+      const vf = document.getElementById('view-form'), split = document.getElementById('form-split');
+      vf.classList.add('ck-drag'); e.target.classList.add('drag'); e.preventDefault();
+      const move = ev => {
+        const r = split.getBoundingClientRect();
+        const w = Math.min(Math.max(r.right - ev.clientX, 280), r.width * 0.75);
+        split.style.setProperty('--ck-w', w + 'px');
+      };
+      const up = () => { vf.classList.remove('ck-drag'); e.target.classList.remove('drag');
+        document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up); };
+      document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+    });
+  })();
+
   async function goBackFromForm(skipSave = false) {
     _resetPreviewState();
     if (!skipSave) await saveChapterDraft();
     if (state.fromClientView && state.currentClient?.id) {
-      showClient(state.currentClient.id);
+      showClient(state.currentClient.id, state.clientSection);   // torna alla sezione da cui eri partito (un solo passo indietro)
     } else {
       showHome();
     }
@@ -2542,6 +2700,20 @@ const App = (() => {
       '',          // output_path vuoto = bozza (non ancora esportato)
       allData
     );
+    // Tiene allineata la copia in memoria del cliente: altrimenti «Continua»/Anteprima/Ri-genera
+    // rileggevano la bozza VECCHIA e il capitolo tornava ai valori iniziali (es. RSPP/RLS Tipologia).
+    try {
+      const _snap = JSON.parse(JSON.stringify(allData));
+      const _jp = state.currentClient?.json_path;
+      [state.currentClient, ...(state.history || []).filter(c => c.json_path === _jp)].forEach(cl => {
+        if (!cl) return;
+        cl.chapters = cl.chapters || [];
+        let ch = cl.chapters.find(c => c.id === state.currentChapter);
+        if (!ch) { ch = { id: state.currentChapter, title: `Capitolo ${state.currentChapter}`, output_path: '', manual_edit: false }; cl.chapters.push(ch); }
+        ch.form_data = _snap;
+        ch.completed_at = new Date().toISOString();
+      });
+    } catch (e) {}
     _maybeStalePreview();
   }
 
@@ -2597,9 +2769,9 @@ const App = (() => {
   }
 
   function editChapter(chapterId) {
-    const ch = state.currentClient?.chapters?.find(c => c.id === chapterId);
-    // forceEdit: apre sempre l'editor, anche per i capitoli auto-completati dal JSON
-    startChapter(chapterId, ch?.form_data || null, 'forward', true);
+    // forceEdit: apre sempre l'editor, anche per i capitoli auto-completati dal JSON.
+    // La bozza si rilegge dalla history (null): niente copie in memoria possibilmente vecchie.
+    startChapter(chapterId, null, 'forward', true);
   }
 
   async function exportChapterFromHistory(chapterId) {
@@ -2781,12 +2953,10 @@ const App = (() => {
     state.formValues = {};
 
     if (!fields || fields.length === 0) {
-      container.innerHTML = `
-        <div style="text-align:center;padding:40px;color:var(--gray-600)">
-          <div style="display:flex;justify-content:center;margin-bottom:10px;color:var(--success)">${ic('check_circle', 40)}</div>
-          <p style="font-weight:700;font-size:14px">Tutti i dati estratti dal JSON!</p>
-          <p style="font-size:12px;margin-top:4px">Non c'è nulla da completare: passa al prossimo capitolo.</p>
-        </div>`;
+      // Capitolo interamente compilato dal JSON: stessa pagina e stessi pulsanti degli altri capitoli
+      container.innerHTML = _sec('green', 'check', 'Già compilato dal JSON', 'Non c\'è nulla da completare', `
+        <p class="p-alert__text" style="margin:0 0 14px;line-height:1.5">Tutti i dati di questo capitolo arrivano dal file del tecnico. Puoi controllarli con l'anteprima, oppure aprire il capitolo per modificarli. Per andare avanti usa «Prossimo Capitolo» in basso.</p>
+        <button type="button" class="p-btn" onclick="App.editChapter('${escAttr(String(state.currentChapter))}')">Modifica il capitolo</button>`);
       // Svuota le pills
       const pp = document.getElementById('progress-pills');
       if (pp) pp.innerHTML = '';
@@ -2817,10 +2987,8 @@ const App = (() => {
     // Crea progress pills
     const pp = document.getElementById('progress-pills');
     if (pp) {
-      pp.innerHTML = Object.entries(sections).map(([secId, sec]) => `
-        <div class="pill" id="pill-${secId.replace('.', '_')}">
-          <span class="pill-dot"></span>${secId}
-        </div>`).join('');
+      pp.innerHTML = `<span class="p-h3 pills-label">Sezioni di questo capitolo:</span>` + Object.entries(sections).map(([secId, sec]) => `
+        <span class="p-count pill" id="pill-${secId.replace('.', '_')}">${secId}</span>`).join('');
     }
 
     // Spunta per-capitolo "Usa i dati del template" (in cima al form)
@@ -2833,7 +3001,7 @@ const App = (() => {
 
     Object.entries(sections).forEach(([secId, sec], sIdx) => {
       const secEl = document.createElement('div');
-      secEl.className = 'manual-section';
+      secEl.className = 'manual-section sec sec--' + _secStile(sec.title, sIdx).tone;
       secEl.id = `section-${secId.replace('.', '_')}`;
       secEl.style.animationDelay = `${sIdx * 50}ms`;
 
@@ -2842,13 +3010,12 @@ const App = (() => {
         f.type !== 'table' && f.type !== 'checkbox_group').length;
       const badgeText = reqCount > 0 ? `${reqCount} obbligatori` : 'opzionale';
 
+      const _st = _secStile(sec.title, sIdx);
       secEl.innerHTML = `
-        <div class="manual-section-title">
-          <span class="manual-section-icon">${sectionIcons[secId] || ic('file_text', 15)}</span>
-          <span class="manual-section-num">${secId}</span>
-          <span class="manual-section-label">${escHtml(sec.title)}</span>
-          <span class="manual-section-badge">${badgeText}</span>
-        </div>`;
+        <header class="sec__hd">
+          <span class="sec__ic">${ic(_st.icon, 16)}</span>
+          <span class="sec__tt"><b>${escHtml(sec.title)}</b></span>
+        </header>`;
 
       // Determina numero colonne (rispetta span_full: campi full-width non contano,
       // tabelle con span_full===false contano come colonne normali)
@@ -2873,7 +3040,9 @@ const App = (() => {
       });
 
       wrapper.appendChild(grid);
-      secEl.appendChild(wrapper);
+      const _bd = document.createElement('div'); _bd.className = 'sec__bd';
+      _bd.appendChild(wrapper);
+      secEl.appendChild(_bd);
 
       // Se la sezione ha il gruppo (3.6), aggiunge il gruppo-box dentro la card
       if (secId === '3.6') {
@@ -2892,6 +3061,24 @@ const App = (() => {
         el.style.animation = 'none';
       });
     }, 1200);
+  }
+
+  // Icona e colore della sezione dal titolo (stessa logica a colori del Cap2); se non riconosciuto, a rotazione
+  function _secStile(titolo, i) {
+    const t = String(titolo || '').toLowerCase();
+    const R = [
+      [/chimic|sostanz|prodott|agent|cancerog|biolog|amianto|vernic/, 'amber', 'flask'],
+      [/rischi|rumore|vibraz|incendio|emergenz|pericol|valutazion/, 'red', 'alert'],
+      [/dpi|protezione|sicurezza|prevenzion|segnaletic|procedur|misure|prescrizion/, 'green', 'shield'],
+      [/lavorator|gruppo|gruppi|soci|datore|addett|persone|personale|squadra|formazione|rls|rspp|medico/, 'blue', 'users'],
+      [/attrezzatur|impiant|macchin|strument|mezzi|elettric|termic/, 'green', 'tool'],
+      [/luogh|local|sede|ambient|edific|stabil|anagraf|azienda|ditta|attivit/, 'blue', 'building'],
+      [/document|verbal|data|date|nomina|registro|allegat/, 'amber', 'file_text'],
+      [/fasi|ciclo|lavorazion|process/, 'blue', 'layers'],
+    ];
+    for (const [re, tone, icon] of R) if (re.test(t)) return { tone, icon };
+    const rot = [['blue', 'file_text'], ['green', 'check'], ['amber', 'info']];
+    const x = rot[(i || 0) % rot.length]; return { tone: x[0], icon: x[1] };
   }
 
   function buildField(fd, prefill, delay) {
@@ -3186,7 +3373,7 @@ const App = (() => {
         <div class="table-head">${headCols}<span style="flex:0 0 28px"></span></div>
         <div class="table-body" id="table-body-${id}">${initRows}</div>
         <div class="table-footer">
-          <button class="btn-add-row" onclick="App.addTableRow('${id}')">${ic('plus', 11)} Aggiungi riga</button>
+          ${_addRowH(`App.addTableRow('${id}')`, 'Aggiungi riga')}
         </div>
       </div>`;
   }
@@ -3200,7 +3387,7 @@ const App = (() => {
                      oninput="App.onTableChange('${tableId}')">`;
     }).join('');
     return `<div class="table-row">${inputs}
-      <button class="btn-remove-row" onclick="App.removeTableRow(this)">${ic('x', 12)}</button></div>`;
+      ${_rmH('App.removeTableRow(this)')}</div>`;
   }
 
   function addTableRow(tableId) {
@@ -3272,7 +3459,7 @@ const App = (() => {
         </div>
         <div class="cbg-body" id="cbg-body-${id}">${initRows}</div>
         <div class="table-footer">
-          <button class="btn-add-row" onclick="App.addCbgRow('${id}')">${ic('plus', 11)} Aggiungi gruppo</button>
+          ${_addRowH(`App.addCbgRow('${id}')`, 'Aggiungi gruppo')}
         </div>
       </div>`;
   }
@@ -3290,7 +3477,7 @@ const App = (() => {
       <input type="text" placeholder="Nome gruppo…" value="${escAttr(nome)}"
              oninput="App.onCbgChange('${id}')">
       ${checks}
-      <button class="btn-remove-row" onclick="App.removeCbgRow(this, '${id}')">${ic('x', 12)}</button>
+      ${_rmH(`App.removeCbgRow(this, '${id}')`)}
     </div>`;
   }
 
@@ -3580,12 +3767,10 @@ const App = (() => {
       pill.classList.remove('active', 'done');
       if (reqDone === sec.req.length && sec.req.length > 0) {
         pill.classList.add('done');
-        pill.innerHTML = `<span class="pill-dot"></span>${secId}`;
-      } else if (reqDone > 0) {
-        pill.classList.add('active');
-        pill.innerHTML = `<span class="pill-dot"></span>${secId}`;
+        pill.textContent = `${secId} ✓`;
       } else {
-        pill.innerHTML = `<span class="pill-dot"></span>${secId}`;
+        if (reqDone > 0) pill.classList.add('active');
+        pill.textContent = secId;
       }
     });
   }
@@ -3779,6 +3964,17 @@ const App = (() => {
     </section>`;
   }
 
+  // Apertura/chiusura di una sezione colorata quando il contenuto è già scritto in linea
+  function _secOpen(tone, icon, title, hint) {
+    return `<section class="sec sec--${tone}">
+      <header class="sec__hd">
+        <span class="sec__ic">${ic(icon, 16)}</span>
+        <span class="sec__tt"><b>${title}</b>${hint ? `<small>${hint}</small>` : ''}</span>
+      </header>
+      <div class="sec__bd">`;
+  }
+  function _secClose() { return '</div></section>'; }
+
   function buildCap2Group(fieldId, g, gi) {
     const gid = `cap2-g${gi}`;
     const idx = g.idx || (gi + 1);
@@ -3873,9 +4069,7 @@ const App = (() => {
         ${_sec('blue', 'layers', 'Fasi di lavoro', 'Le attività svolte, una dopo l\'altra; per ogni fase puoi scegliere i DPI', `
           <div class="cap2-fasi-body" id="${gid}-fasi">${fasiHtml}</div>
           <div class="sec__actions">
-            <button class="btn-add-row" onclick="App.addCap2Fase('${fieldId}',${gi})">
-              ${ic('plus',11)} Aggiungi fase
-            </button>
+            ${_addRowH(`App.addCap2Fase('${fieldId}',${gi})`, 'Aggiungi fase')}
             <button class="btn-add-row"
               title="Crea una fase per ogni titolo (riga breve senza punto finale) della descrizione sintetica"
               onclick="App.importaFasiDaDescrizione('${fieldId}',${gi})">
@@ -3929,7 +4123,7 @@ const App = (() => {
         <span class="cap2-fase-num">Fase ${fi + 1}</span>
         <input class="field-input" type="text" placeholder="Nome fase / attività…"
           value="${faseName}" style="flex:1">
-        <button class="btn-remove-row" onclick="App.removeCap2Fase(this)">${ic('x',12)}</button>
+        ${_rmH('App.removeCap2Fase(this)', 'Elimina fase')}
       </div>
       <div class="cap2-fase-dpi">
         <details class="dpi-details">
@@ -4000,8 +4194,7 @@ const App = (() => {
       <input class="field-input cap2-list-in" type="text" value="${escAttr(val || '')}"
         placeholder="${escAttr(ph || '')}"
         oninput="App.onCap2ListSync('${fieldId}',${gi},'${textKey}')">
-      <button type="button" class="cap2-list-del" title="Rimuovi"
-        onclick="App.onCap2ListRemove(this,'${fieldId}',${gi},'${textKey}')">${ic('x', 12)}</button>
+      ${_rmH(`App.onCap2ListRemove(this,'${fieldId}',${gi},'${textKey}')`, 'Rimuovi')}
     </div>`;
   }
 
@@ -4011,10 +4204,7 @@ const App = (() => {
     const rows = list.map(v => _cap2ListRow(fieldId, gi, textKey, v, ph)).join('');
     return `<div class="cap2-list" id="${cid}">
       ${rows}
-      <button type="button" class="cap2-list-add"
-        onclick="App.onCap2ListAdd('${fieldId}',${gi},'${textKey}','${escAttr(ph || '')}')">
-        ${ic('plus', 11)} Aggiungi
-      </button>
+      ${_addRowH(`App.onCap2ListAdd('${fieldId}',${gi},'${textKey}','${escAttr(ph || '')}')`, 'Aggiungi')}
     </div>`;
   }
 
@@ -4029,7 +4219,7 @@ const App = (() => {
   function onCap2ListAdd(fieldId, gi, textKey, ph) {
     const box = document.getElementById(`cap2list-${gi}-${textKey}`);
     if (!box) return;
-    const addBtn = box.querySelector('.cap2-list-add');
+    const addBtn = box.querySelector('.p-add-row');
     const tmp = document.createElement('div');
     tmp.innerHTML = _cap2ListRow(fieldId, gi, textKey, '', ph);
     box.insertBefore(tmp.firstElementChild, addBtn);
@@ -4180,10 +4370,10 @@ const App = (() => {
   function buildCap3Editor(fieldId, locali) {
     if (!locali || locali.length === 0) {
       return `<div class="cap2-no-data">Nessun luogo di lavoro trovato nel file JSON.</div>
-        <button class="cap3-add-btn" onclick="App.onCap3AddManual('${fieldId}')">${ic('plus',13)} Aggiungi luogo manualmente</button>`;
+        ${_addBlockH(`App.onCap3AddManual('${fieldId}')`, 'Aggiungi luogo manualmente')}`;
     }
     return locali.map((loc, li) => buildCap3Locale(fieldId, loc, li)).join('')
-      + `<button class="cap3-add-btn" onclick="App.onCap3AddLocale('${fieldId}')">${ic('plus',13)} Aggiungi locale</button>`;
+      + _addBlockH(`App.onCap3AddLocale('${fieldId}')`, 'Aggiungi locale');
   }
 
   function _c3Rebuild(fieldId) {
@@ -4277,7 +4467,7 @@ const App = (() => {
         <button class="cap3-rm-btn" onclick="event.stopPropagation();App.onCap3RemoveLocale('${fieldId}',${li})" title="Rimuovi locale">✕</button>
       </div>
       <div class="cap2-accordion-body${li === 0 ? ' open' : ''}" id="${lid}-body">
-        <div class="cap2-section-label">Dati locale</div>
+        ${_secOpen('blue', 'building', 'Dati del locale', 'Nome, caratteristiche, descrizione e superficie')}
         <div class="cap2-row-2col" style="margin-bottom:10px">
           <div>
             <label class="field-label">Nome locale</label>
@@ -4310,7 +4500,8 @@ const App = (() => {
           </div>
         </div>
 
-        <div class="cap2-section-label">Valutazione Rischi Allegato IV — <strong>${nome}</strong></div>
+        ${_secClose()}
+        ${_secOpen('red', 'alert', 'Valutazione rischi Allegato IV', `Probabilità (P) × Danno (D) per «${nome}»`)}
         <div style="overflow-x:auto">
           <table class="risk-matrix">
             <thead>
@@ -4324,6 +4515,7 @@ const App = (() => {
             <tbody>${rischiHtml}</tbody>
           </table>
         </div>
+        ${_secClose()}
       </div>
     </div>`;
   }
@@ -4489,8 +4681,6 @@ const App = (() => {
 
   function _cap4AttrRowsHtml(fieldId) {
     return _cap4AttrList(fieldId).map((a, i) => {
-      const ce = a.ce || 'Sì';
-      const anteCe = a.ante_ce || 'No';
       const incl = a.selezionata !== false;
       const nome = a.nome || '';
       return `<tr data-cap4-row="${i}" data-nome="${escAttr(nome.toLowerCase())}">
@@ -4501,16 +4691,7 @@ const App = (() => {
         <td style="text-align:center;color:var(--gray-600);font-size:11px">${a.ref || (i + 1)}</td>
         <td style="font-size:12px">${escHtml(nome)}</td>
         <td style="text-align:center">
-          ${_segSiNo(ce === 'Sì', `App.onCap4AttrChange('${fieldId}',${i},'ce','Sì')`, `App.onCap4AttrChange('${fieldId}',${i},'ce','No')`,
-            { sm: true, label: 'CE', idSi: `cap4-${fieldId}-${i}-ce-si`, idNo: `cap4-${fieldId}-${i}-ce-no` })}
-        </td>
-        <td style="text-align:center">
-          ${_segSiNo(anteCe === 'Sì', `App.onCap4AttrChange('${fieldId}',${i},'ante_ce','Sì')`, `App.onCap4AttrChange('${fieldId}',${i},'ante_ce','No')`,
-            { sm: true, label: 'Ante-CE', idSi: `cap4-${fieldId}-${i}-ante_ce-si`, idNo: `cap4-${fieldId}-${i}-ante_ce-no` })}
-        </td>
-        <td style="text-align:center">
-          <button class="cap4-attr-del" title="Rimuovi"
-            onclick="App.onCap4AttrRemove('${fieldId}',${i})">✕</button>
+          ${_rmH(`App.onCap4AttrRemove('${fieldId}',${i})`, 'Rimuovi')}
         </td>
       </tr>`;
     }).join('');
@@ -4520,46 +4701,81 @@ const App = (() => {
     const arr = _cap4AttrList(fieldId);
     const table = arr.length === 0
       ? `<div class="cap2-no-data">Nessuna attrezzatura. Aggiungine una qui sotto.</div>`
-      : `<div style="overflow-x:auto">
+      : `<div style="overflow-x:auto" class="cap4-attr-tablewrap" hidden>
           <table class="risk-matrix">
             <thead><tr>
               <th style="width:60px">Includi</th>
               <th style="width:56px">Rif.</th>
               <th>Nome Attrezzatura / DPI</th>
-              <th style="width:70px">CE</th>
-              <th style="width:80px">Ante-CE</th>
               <th style="width:44px"></th>
             </tr></thead>
             <tbody>${_cap4AttrRowsHtml(fieldId)}</tbody>
           </table>
         </div>`;
     return `
-      <div class="cap4-attr-bar">
+      <div class="cap4-attr-bar cap4-attr-sticky">
         <input type="text" class="field-input cap4-attr-search"
-               placeholder="Cerca attrezzatura…"
+               placeholder="Cerca un'attrezzatura per includerla o escluderla…"
                oninput="App.onCap4AttrFilter('${fieldId}', this.value)">
+        <button type="button" class="p-btn p-btn--sm" id="cap4-attr-showincl-${fieldId}"
+                onclick="App.onCap4AttrShowIncl('${fieldId}')">Mostra le incluse</button>
+      </div>
+      <p class="cap14-note" id="cap4-attr-sum-${fieldId}">${_cap4AttrSummary(fieldId)}</p>
+      <div class="cap4-attr-bar">
         <input type="text" class="field-input cap4-attr-new" id="cap4-attr-new-${fieldId}"
                placeholder="Aggiungi attrezzatura…"
                onkeydown="if(event.key==='Enter'){event.preventDefault();App.onCap4AttrAdd('${fieldId}')}">
-        <button type="button" class="btn btn-outline cap4-attr-addbtn"
-                onclick="App.onCap4AttrAdd('${fieldId}')">+ Aggiungi</button>
+        ${_addRowH(`App.onCap4AttrAdd('${fieldId}')`, 'Aggiungi')}
       </div>
       ${table}`;
+  }
+
+  function _cap4AttrSummary(fieldId) {
+    const arr = _cap4AttrList(fieldId);
+    const n = arr.filter(a => a.selezionata !== false).length;
+    return `Nell'elenco: <b>${arr.length}</b> attrezzature · incluse nel DVR: <b>${n}</b>. Cerca per includerne o escluderne una, oppure aggiungine una nuova.`;
+  }
+
+  // Elenco mostrato solo su richiesta: con testo cercato → le corrispondenti; altrimenti, se attivo
+  // «Mostra le incluse» → solo quelle incluse; altrimenti nessuna riga (elenco sintetico).
+  function _cap4AttrApply(fieldId) {
+    const wrap = document.getElementById(`cap4-attr-wrap-${fieldId}`);
+    if (!wrap) return;
+    const needle = (wrap.dataset.q || '').trim().toLowerCase();
+    const showIncl = wrap.dataset.incl === '1';
+    let vis = 0;
+    wrap.querySelectorAll('tr[data-cap4-row]').forEach(tr => {
+      const nome = tr.getAttribute('data-nome') || '';
+      const incl = tr.querySelector('.cap4-attr-incl')?.checked;
+      const ok = needle ? nome.includes(needle) : (showIncl && incl);
+      tr.style.display = ok ? '' : 'none';
+      if (ok) vis++;
+    });
+    const tw = wrap.querySelector('.cap4-attr-tablewrap');
+    if (tw) tw.hidden = vis === 0;
+    const sum = document.getElementById(`cap4-attr-sum-${fieldId}`);
+    if (sum) sum.innerHTML = _cap4AttrSummary(fieldId) + (needle && !vis ? ' <b>Nessuna attrezzatura trovata.</b>' : '');
+    const bt = document.getElementById(`cap4-attr-showincl-${fieldId}`);
+    if (bt) bt.textContent = showIncl ? 'Nascondi l\'elenco' : 'Mostra le incluse';
   }
 
   function onCap4AttrFilter(fieldId, q) {
     const wrap = document.getElementById(`cap4-attr-wrap-${fieldId}`);
     if (!wrap) return;
-    const needle = (q || '').trim().toLowerCase();
-    wrap.querySelectorAll('tr[data-cap4-row]').forEach(tr => {
-      const nome = tr.getAttribute('data-nome') || '';
-      tr.style.display = (!needle || nome.includes(needle)) ? '' : 'none';
-    });
+    wrap.dataset.q = q || '';
+    _cap4AttrApply(fieldId);
+  }
+
+  function onCap4AttrShowIncl(fieldId) {
+    const wrap = document.getElementById(`cap4-attr-wrap-${fieldId}`);
+    if (!wrap) return;
+    wrap.dataset.incl = wrap.dataset.incl === '1' ? '0' : '1';
+    _cap4AttrApply(fieldId);
   }
 
   function _rerenderCap4Attr(fieldId) {
     const wrap = document.getElementById(`cap4-attr-wrap-${fieldId}`);
-    if (wrap) wrap.innerHTML = _cap4AttrSectionHtml(fieldId);
+    if (wrap) { wrap.innerHTML = _cap4AttrSectionHtml(fieldId); _cap4AttrApply(fieldId); }
   }
 
   function onCap4AttrAdd(fieldId) {
@@ -4605,13 +4821,11 @@ const App = (() => {
       </div>`;
 
     return `
-      <div class="cap4-section">
-        <div class="cap2-section-label">Attrezzature Utilizzate in Azienda</div>
+      ${_secOpen('green', 'tool', 'Attrezzature utilizzate in azienda', 'Cerca, includi o escludi le attrezzature del DVR')}
         <div id="cap4-attr-wrap-${fieldId}">${_cap4AttrSectionHtml(fieldId)}</div>
-      </div>
-      <div class="cap4-section" style="margin-top:18px">
-        <div class="cap2-section-label">Scelte Impianti</div>
-        <div style="display:flex;flex-direction:column;gap:12px;padding:14px 0">
+      ${_secClose()}
+      ${_secOpen('blue', 'check', 'Scelte impianti', 'Lavori sotto tensione e manutenzione termica')}
+        <div style="display:flex;flex-direction:column;gap:12px;padding:4px 0">
           <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer">
             <input type="checkbox" class="cap4-option-cb"
               id="cap4-lavori-tensione-${fieldId}"
@@ -4633,9 +4847,8 @@ const App = (() => {
             </span>
           </label>
         </div>
-      </div>
-      <div class="cap4-section" style="margin-top:18px">
-        <div class="cap2-section-label">Impianto aeraulico — Ispezioni programmate</div>
+      ${_secClose()}
+      ${_secOpen('amber', 'layers', 'Impianto aeraulico', 'Ispezioni programmate')}
         <p class="cap14-note">Chi pianifica ed esegue le ispezioni dell'impianto aeraulico (§6.1 visiva e §6.2 tecnica). Se compilati, l'impianto è considerato presente.</p>
         <div class="cap4-isp-grid">
           <div class="cap4-isp-block">
@@ -4649,7 +4862,7 @@ const App = (() => {
             ${ispRow('esec_tecnica','Esecutore')}
           </div>
         </div>
-      </div>`;
+      ${_secClose()}`;
   }
 
   function initCap4Editor(fieldId, data) {
@@ -4683,6 +4896,8 @@ const App = (() => {
     if (!arr[idx]) arr[idx] = { ref: idx + 1, nome: '', ce: 'Sì', ante_ce: 'No' };
     arr[idx].selezionata = !!checked;
     saveChapterDraft();
+    const _sm = document.getElementById(`cap4-attr-sum-${fieldId}`);
+    if (_sm) _cap4AttrApply(fieldId);
   }
 
   function onCap4Ispezione(fieldId, key, value) {
@@ -4742,8 +4957,8 @@ const App = (() => {
       </div>`;
     }).join('');
     return `<div class="cap5-editor" id="cap5-editor-${fieldId}">
-      <div class="cap5-intro">Editor pre-compilato dai dati del cliente. Verifica le voci qui sotto e genera: tutte le altre spunte del capitolo (7 categorie di segnaletica e le risposte di conformità) sono impostate automaticamente su <b>“Presente e completa”</b>.</div>
-      ${rows}
+      ${_alertH('info', '', `Editor pre-compilato dai dati del cliente. Verifica le voci qui sotto e genera: tutte le altre spunte del capitolo (7 categorie di segnaletica e le risposte di conformità) sono impostate automaticamente su <b>“Presente e completa”</b>.`)}
+      ${_sec('green', 'shield', 'Segnaletica prevista', 'Rispondi Sì o No: le voci attive aggiungono le relative sezioni del capitolo', rows)}
     </div>`;
   }
 
@@ -4826,10 +5041,9 @@ const App = (() => {
     const att = d.attrezzature || {};
     const amb = d.ambienti     || {};
 
-    function mkSection(titleText, section, voci, sectionData) {
+    function mkSection(titleText, section, voci, sectionData, tone, icon, hint) {
       return `
-        <div class="cap4-section" style="margin-top:16px">
-          <div class="cap2-section-label">${escHtml(titleText)}</div>
+        ${_secOpen(tone, icon, escHtml(titleText), hint)}
           ${_cap8PdRow(fieldId, section, sectionData)}
           <div style="overflow-x:auto">
             <table class="risk-matrix">
@@ -4842,13 +5056,13 @@ const App = (() => {
               <tbody>${_cap8CheckRows(fieldId, section, voci, sectionData)}</tbody>
             </table>
           </div>
-        </div>`;
+        ${_secClose()}`;
     }
 
     return (
-      mkSection('Arredi della postazione',       'arredi',       CAP8_ARREDI_VOCI, arr) +
-      mkSection('Attrezzature della postazione', 'attrezzature', CAP8_ATT_VOCI,    att) +
-      mkSection('Ambiente della postazione',     'ambienti',     CAP8_AMB_VOCI,    amb)
+      mkSection('Arredi della postazione',       'arredi',       CAP8_ARREDI_VOCI, arr, 'blue', 'building', 'Piano di lavoro e seduta') +
+      mkSection('Attrezzature della postazione', 'attrezzature', CAP8_ATT_VOCI,    att, 'green', 'tool', 'Schermi, tastiere e portatili') +
+      mkSection('Ambiente della postazione',     'ambienti',     CAP8_AMB_VOCI,    amb, 'amber', 'info', 'Rumore, correnti d\'aria e illuminazione')
     );
   }
 
@@ -4911,7 +5125,7 @@ const App = (() => {
     }).join('');
 
     setTimeout(() => _loadCap14Catalog(fieldId), 0);
-    return _sec('amber', 'flask', 'Prodotti chimici', 'Uno per riga, divisi per gruppo di lavoro', `
+    return _sec('amber', 'flask', 'Prodotti chimici', 'Un elenco unico: a fianco di ciascun prodotto il gruppo omogeneo associato', `
         <ol class="cap14-how">
           <li><b>Controlla</b> i nomi e correggili</li>
           <li><b>Spunta la scheda</b> da inserire nel documento</li>
@@ -4920,12 +5134,37 @@ const App = (() => {
         <div id="cap14-prods-${fieldId}">${_cap14ProductsHtml(fieldId)}</div>`)
       + _sec('blue', 'paperclip', 'SDS esterne', 'Facoltativo — allega la scheda del fornitore (PDF, Word, Excel)', `
         ${schedeHtml}
-        <button class="cap14-sds-btn" onclick="App.pickSchedaValutazione('${fieldId}')">
-          ${ic('paperclip', 13)} Aggiungi SDS esterna
-        </button>`);
+        ${_addRowH(`App.pickSchedaValutazione('${fieldId}')`, 'Aggiungi SDS esterna')}`);
   }
 
   // ── Cap14: prodotti modificabili + scheda §3.2 inline (feedback Marco 2026-11-12)
+  // Elenco UNICO dei prodotti (nessuna ripetizione): per ciascuno si mostrano i gruppi omogenei
+  // associati e si possono cambiare. Dietro resta il modello per gruppo (gruppi[].prodotti_chimici):
+  // ogni azione si propaga a tutte le occorrenze dello stesso prodotto.
+  function _cap14Uniq(fieldId) {
+    const gruppi = (state.formValues[fieldId] || {}).gruppi || [];
+    const map = new Map();
+    gruppi.forEach((g, gi) => (g.prodotti_chimici || []).forEach((pc, pi) => {
+      const k = String(pc.nome || '').trim().toLowerCase();
+      if (!map.has(k)) map.set(k, { gi, pi, pc, gruppi: new Set() });
+      map.get(k).gruppi.add(gi);
+    }));
+    return [...map.values()];
+  }
+  function _cap14ForEachOcc(fieldId, nome, fn) {
+    const k = String(nome || '').trim().toLowerCase();
+    (((state.formValues[fieldId] || {}).gruppi) || []).forEach((g, gi) => {
+      (g.prodotti_chimici || []).forEach((pc, pi) => {
+        if (String(pc.nome || '').trim().toLowerCase() === k) fn(pc, g, gi, pi);
+      });
+    });
+  }
+  function _cap14PropagaScheda(fieldId, pc) {
+    _cap14ForEachOcc(fieldId, pc.nome, o => {
+      if (o !== pc) { o.scheda_file = pc.scheda_file; o.scheda_nome = pc.scheda_nome; }
+    });
+  }
+
   function _cap14ProductsHtml(fieldId) {
     const ed = state.formValues[fieldId] || {};
     const gruppi = ed.gruppi || [];
@@ -4933,50 +5172,72 @@ const App = (() => {
     if (!gruppi.length) {
       return `<p class="cap14-empty">Nessun gruppo. I prodotti compaiono per fase di lavoro dal JSON.</p>`;
     }
-    let n = 0;
-    return gruppi.map((g, gi) => {
-      const prods = (g.prodotti_chimici || []).map((pc, pi) => {
-        n++;
-        // Scheda §3.2: scelta esplicita del tecnico, altrimenti la suggerita.
-        const m = cat.length ? _c14Match(pc.nome || '', cat) : null;
-        const hasScheda = !!pc.scheda_file;
-        const sugName = m ? m.nome : '';
-        const schedaLbl = hasScheda ? (pc.scheda_nome || pc.scheda_file)
-          : (sugName || (cat.length ? 'nessuna scheda corrispondente' : '…'));
-        const disabled = (!m && !hasScheda) ? ' disabled' : '';
-        return `<div class="cap14-product" data-gi="${gi}" data-pi="${pi}">
-          <div class="cap14-prod-top">
-            <span class="cap14-scheda-n">${n}</span>
-            <input class="cap14-prod-name field-input" value="${escAttr(pc.nome || '')}"
-              placeholder="Nome prodotto…"
-              onchange="App.onCap14ProdName('${fieldId}',${gi},${pi},this.value)">
-            <button class="cap14-prod-del" title="Elimina prodotto"
-              onclick="App.onCap14ProdRemove('${fieldId}',${gi},${pi})">✕</button>
-          </div>
-          <div class="cap14-prod-scheda">
-            <label class="cap14-prod-use" title="Aggiunge al documento la scheda §3.2 suggerita per questo prodotto">
-              <input type="checkbox" ${hasScheda ? 'checked' : ''}${disabled}
-                onchange="App.onCap14ProdUseSuggested('${fieldId}',${gi},${pi},this.checked)">
-              <span class="cap14-prod-scheda-lbl">${ic('file_text', 12)} Scheda nel documento:</span>
-              <b class="cap14-prod-scheda-cur${hasScheda ? ' set' : ''}">${escHtml(schedaLbl)}</b>
-            </label>
-            <input class="cap14-prod-schedasearch field-input" placeholder="Cerca un'altra scheda…"
-              oninput="App.onCap14ProdSchedaSearch('${fieldId}',${gi},${pi},this.value)">
-            <div class="cap14-sr" id="cap14-sr-${fieldId}-${gi}-${pi}"></div>
-          </div>
-        </div>`;
+    const uniq = _cap14Uniq(fieldId);
+    const prods = uniq.map((u, n) => {
+      const { gi, pi, pc } = u;
+      const m = cat.length ? _c14Match(pc.nome || '', cat) : null;
+      const hasScheda = !!pc.scheda_file;
+      const sugName = m ? m.nome : '';
+      const schedaLbl = hasScheda ? (pc.scheda_nome || pc.scheda_file)
+        : (sugName || (cat.length ? 'nessuna scheda corrispondente' : '…'));
+      const disabled = (!m && !hasScheda) ? ' disabled' : '';
+      const chips = gruppi.map((g, gj) => {
+        const on = u.gruppi.has(gj);
+        return `<label class="cap14-gchip${on ? ' on' : ''}" title="${on ? 'Associato a questo gruppo' : 'Non associato'}">
+          <input type="checkbox" ${on ? 'checked' : ''} onchange="App.onCap14ProdGroup('${fieldId}',${gi},${pi},${gj},this.checked)">${escHtml(g.nome || 'Gruppo')}</label>`;
       }).join('');
-      return `<div class="cap14-group">
-        <div class="cap14-group-header">${escHtml(g.nome || 'Gruppo')}</div>
-        <div class="cap14-group-products">${prods}</div>
-        <div class="cap14-prod-add">
-          <input class="field-input" id="cap14-newprod-${fieldId}-${gi}"
-            placeholder="Aggiungi prodotto a «${escAttr(g.nome || 'gruppo')}»…"
-            onkeydown="if(event.key==='Enter'){event.preventDefault();App.onCap14ProdAdd('${fieldId}',${gi})}">
-          <button class="btn-add-row" onclick="App.onCap14ProdAdd('${fieldId}',${gi})">${ic('plus',11)} Aggiungi</button>
+      return `<div class="cap14-product" data-gi="${gi}" data-pi="${pi}">
+        <div class="cap14-prod-top">
+          <span class="cap14-scheda-n">${n + 1}</span>
+          <input class="cap14-prod-name field-input" value="${escAttr(pc.nome || '')}"
+            placeholder="Nome prodotto…"
+            onchange="App.onCap14ProdName('${fieldId}',${gi},${pi},this.value)">
+          ${_rmH(`App.onCap14ProdRemove('${fieldId}',${gi},${pi})`, 'Elimina prodotto')}
+        </div>
+        <div class="cap14-gchips"><span class="cap14-gchips-l">Gruppo omogeneo:</span>${chips}</div>
+        <div class="cap14-prod-scheda">
+          <label class="cap14-prod-use" title="Aggiunge al documento la scheda §3.2 suggerita per questo prodotto">
+            <input type="checkbox" ${hasScheda ? 'checked' : ''}${disabled}
+              onchange="App.onCap14ProdUseSuggested('${fieldId}',${gi},${pi},this.checked)">
+            <span class="cap14-prod-scheda-lbl">${ic('file_text', 12)} Scheda nel documento:</span>
+            <b class="cap14-prod-scheda-cur${hasScheda ? ' set' : ''}">${escHtml(schedaLbl)}</b>
+          </label>
+          <input class="cap14-prod-schedasearch field-input" placeholder="Cerca un'altra scheda…"
+            oninput="App.onCap14ProdSchedaSearch('${fieldId}',${gi},${pi},this.value)">
+          <div class="cap14-sr" id="cap14-sr-${fieldId}-${gi}-${pi}"></div>
         </div>
       </div>`;
     }).join('');
+    const addChips = gruppi.map((g, gj) =>
+      `<label class="cap14-gchip"><input type="checkbox" id="cap14-newgrp-${fieldId}-${gj}" ${gruppi.length === 1 ? 'checked' : ''}>${escHtml(g.nome || 'Gruppo')}</label>`).join('');
+    return `<div class="cap14-group-products">${prods || '<p class="cap14-empty">Nessun prodotto.</p>'}</div>
+      <div class="cap14-prod-add cap14-prod-add--u">
+        <input class="field-input" id="cap14-newprod-${fieldId}"
+          placeholder="Aggiungi un prodotto…"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();App.onCap14ProdAdd('${fieldId}')}">
+        <div class="cap14-gchips"><span class="cap14-gchips-l">Gruppo omogeneo:</span>${addChips}</div>
+        ${_addRowH(`App.onCap14ProdAdd('${fieldId}')`, 'Aggiungi prodotto')}
+      </div>`;
+  }
+
+  function onCap14ProdGroup(fieldId, gi, pi, gj, on) {
+    const gruppi = (state.formValues[fieldId] || {}).gruppi || [];
+    const rep = (gruppi[gi] || {}).prodotti_chimici?.[pi];
+    if (!rep) return;
+    const k = String(rep.nome || '').trim().toLowerCase();
+    const g = gruppi[gj]; if (!g) return;
+    if (!Array.isArray(g.prodotti_chimici)) g.prodotti_chimici = [];
+    const idx = g.prodotti_chimici.findIndex(p => String(p.nome || '').trim().toLowerCase() === k);
+    if (on && idx < 0) {
+      g.prodotti_chimici.push({ nome: rep.nome, scheda_file: rep.scheda_file || '', scheda_nome: rep.scheda_nome || '' });
+    } else if (!on && idx >= 0) {
+      const tot = gruppi.filter(x => (x.prodotti_chimici || []).some(p => String(p.nome || '').trim().toLowerCase() === k)).length;
+      if (tot <= 1) { toast('Il prodotto deve restare associato ad almeno un gruppo (o eliminalo)', 'error', 2600); _rerenderCap14Prods(fieldId); return; }
+      g.prodotti_chimici.splice(idx, 1);
+    }
+    _cap14MarkCap2Stale(fieldId);
+    _rerenderCap14Prods(fieldId);
+    saveChapterDraft();
   }
 
   function _rerenderCap14Prods(fieldId) {
@@ -5063,7 +5324,8 @@ const App = (() => {
   function onCap14ProdName(fieldId, gi, pi, value) {
     const pc = (((state.formValues[fieldId] || {}).gruppi || [])[gi] || {}).prodotti_chimici?.[pi];
     if (!pc) return;
-    pc.nome = value;
+    const _vecchio = pc.nome;
+    _cap14ForEachOcc(fieldId, _vecchio, o => { o.nome = value; });
     _cap14MarkCap2Stale(fieldId);
     saveChapterDraft();
   }
@@ -5071,23 +5333,32 @@ const App = (() => {
   function onCap14ProdRemove(fieldId, gi, pi) {
     const arr = (((state.formValues[fieldId] || {}).gruppi || [])[gi] || {}).prodotti_chimici;
     if (!arr || !arr[pi]) return;
-    arr.splice(pi, 1);
+    // elimina il prodotto da TUTTI i gruppi (nell'elenco unico compare una volta sola)
+    const _k = String(arr[pi].nome || '').trim().toLowerCase();
+    (((state.formValues[fieldId] || {}).gruppi) || []).forEach(g => {
+      g.prodotti_chimici = (g.prodotti_chimici || []).filter(p => String(p.nome || '').trim().toLowerCase() !== _k);
+    });
     _cap14MarkCap2Stale(fieldId);
     _rerenderCap14Prods(fieldId);
     saveChapterDraft();
   }
 
-  function onCap14ProdAdd(fieldId, gi) {
-    const inp = document.getElementById(`cap14-newprod-${fieldId}-${gi}`);
+  function onCap14ProdAdd(fieldId) {
+    const inp = document.getElementById(`cap14-newprod-${fieldId}`);
     const nome = ((inp && inp.value) || '').trim();
     if (!nome) return;
-    const g = ((state.formValues[fieldId] || {}).gruppi || [])[gi];
-    if (!g) return;
-    if (!Array.isArray(g.prodotti_chimici)) g.prodotti_chimici = [];
-    if (g.prodotti_chimici.some(p => (p.nome || '').trim().toLowerCase() === nome.toLowerCase())) {
-      toast('Prodotto già presente in questo gruppo', 'error', 2200); return;
-    }
-    g.prodotti_chimici.push({ nome });
+    const gruppi = (state.formValues[fieldId] || {}).gruppi || [];
+    const scelti = gruppi.map((g, gj) => gj).filter(gj => document.getElementById(`cap14-newgrp-${fieldId}-${gj}`)?.checked);
+    if (!scelti.length) { toast('Scegli almeno un gruppo omogeneo per il prodotto', 'error', 2600); return; }
+    let aggiunti = 0;
+    scelti.forEach(gj => {
+      const g = gruppi[gj];
+      if (!Array.isArray(g.prodotti_chimici)) g.prodotti_chimici = [];
+      if (!g.prodotti_chimici.some(p => (p.nome || '').trim().toLowerCase() === nome.toLowerCase())) {
+        g.prodotti_chimici.push({ nome }); aggiunti++;
+      }
+    });
+    if (!aggiunti) { toast('Prodotto già presente nei gruppi scelti', 'error', 2200); return; }
     _cap14MarkCap2Stale(fieldId);
     _rerenderCap14Prods(fieldId);
     saveChapterDraft();
@@ -5132,6 +5403,7 @@ const App = (() => {
       }
       pc.scheda_file = ''; pc.scheda_nome = '';
     }
+    _cap14PropagaScheda(fieldId, pc);
     _rerenderCap14Prods(fieldId);
     saveChapterDraft();
   }
@@ -5143,6 +5415,7 @@ const App = (() => {
     if (!pc || !c) return;
     pc.scheda_file = c.file;
     pc.scheda_nome = c.nome;
+    _cap14PropagaScheda(fieldId, pc);
     if (!Array.isArray(ed.schede_db)) ed.schede_db = [];
     if (!ed.schede_db.includes(c.file)) ed.schede_db.push(c.file);
     ed._schede_db_seeded = true;   // non ri-seedare sovrascrivendo la scelta
@@ -5405,11 +5678,7 @@ const App = (() => {
     const ed = state.formValues[fieldId] || {};
     const sg = !!ed.super_g;
     return `<div class="cap0-editor">
-      <div class="c20-compact-intro">
-        Seleziona i <b>capitoli applicabili</b> a questo cliente. I capitoli impostati
-        su <b>NO</b> non verranno generati nel DVR. La proposta qui sotto è calcolata
-        automaticamente dai rischi del cliente: puoi modificarla.
-      </div>
+      ${_alertH('info', '', 'Seleziona i <b>capitoli applicabili</b> a questo cliente. I capitoli impostati su <b>NO</b> non verranno generati nel DVR. La proposta qui sotto è calcolata automaticamente dai rischi del cliente: puoi modificarla.')}
       <div class="c20-field-row c20-field-row--full" style="margin:4px 0 10px">
         <label class="c20-field-lbl" style="flex:1">Data emissione (sopralluogo)</label>
         <input class="c20-input" style="max-width:180px" value="${escAttr(ed.data_emissione||'')}"
@@ -5449,7 +5718,8 @@ const App = (() => {
     // Capitoli core sempre SI; per gli implementati opzionali le esclusioni sono
     // autorevoli (se già impostate), altrimenti vale la proposta dai rischi.
     meta.forEach(m => {
-      if (m.core) appl[m.id] = true;
+      // Anche i capitoli «sempre inclusi» restano modificabili: vale l'esclusione se impostata
+      if (m.core) appl[m.id] = !escl[m.id];
       else if (m.implementato && hasEscl) appl[m.id] = !escl[m.id];
     });
 
@@ -5470,15 +5740,12 @@ const App = (() => {
       const on = appl[m.id] !== false;
       const badge = !m.implementato
         ? '<span class="cap0-badge">informativo (non generato)</span>'
-        : (m.core ? '<span class="cap0-badge core">sempre incluso</span>' : '');
-      const btns = m.core
-        ? '<span class="cap0-fixed">Sì</span>'
-        : `${_segHtml([{ label: 'Sì', pressed: !!(on), onclick: `App.onCap0Toggle('${fieldId}','${m.id}',true)` }, { label: 'No', pressed: !!(!on), onclick: `App.onCap0Toggle('${fieldId}','${m.id}',false)` }], { sm: true })}`;
+        : '';
+      const btns = `${_segHtml([{ label: 'Sì', pressed: !!(on), onclick: `App.onCap0Toggle('${fieldId}','${m.id}',true)` }, { label: 'No', pressed: !!(!on), onclick: `App.onCap0Toggle('${fieldId}','${m.id}',false)` }], { sm: true })}`;
       return `<div class="cap0-row" id="cap0-row-${fieldId}-${m.id}"
                 style="display:flex;align-items:center;gap:10px;padding:6px 10px;border-bottom:1px solid var(--border)">
         <span class="cap0-cap-id" style="min-width:52px;font-weight:600;color:var(--gray-600)">Cap. ${m.id}</span>
         <span class="cap0-cap-title" style="flex:1;font-size:13px">${escHtml(m.titolo)} ${badge}</span>
-        <span class="cap0-pill ${on ? 'in' : 'out'}">${on ? 'Nel DVR' : 'Escluso'}</span>
         ${btns}
       </div>`;
     }).join('');
@@ -5514,16 +5781,27 @@ const App = (() => {
     if (!ed.applicabilita) ed.applicabilita = {};
     ed.applicabilita[cid] = applicabile;
     const m = (state.cap0Meta || []).find(x => x.id === String(cid));
-    if (m && m.implementato && !m.core) {
+    if (m && m.implementato) {
       await _setCapEscluso(cid, !applicabile);
     }
     const row = document.getElementById(`cap0-row-${fieldId}-${cid}`);
-    if (row) {
-      _segSet(row.querySelector('.p-seg'), applicabile ? 0 : 1);
-      const pill = row.querySelector('.cap0-pill');
-      if (pill) { pill.className = 'cap0-pill ' + (applicabile ? 'in' : 'out'); pill.textContent = applicabile ? 'Nel DVR' : 'Escluso'; }
-    }
+    if (row) _segSet(row.querySelector('.p-seg'), applicabile ? 0 : 1);
     saveChapterDraft();
+  }
+
+  // Intestazione colorata con icona per le sezioni del Cap20 (stesso stile del Cap2)
+  function _c20Open(titolo) {
+    const t = titolo.toLowerCase();
+    let tone = 'blue', icon = 'file_text';
+    if (/da completare/.test(t)) { tone = 'amber'; icon = 'info'; }
+    else if (/strategia|eliminazione|idoneit/.test(t)) { tone = 'green'; icon = 'shield'; }
+    else if (/^a —|pericoli/.test(t)) { tone = 'amber'; icon = 'flask'; }
+    else if (/^b —|contesto/.test(t)) { tone = 'blue'; icon = 'building'; }
+    else if (/^c —|occupanti|formazione/.test(t)) { tone = 'blue'; icon = 'users'; }
+    else if (/^d —|beni/.test(t)) { tone = 'amber'; icon = 'layers'; }
+    else if (/classificazione|emergenza/.test(t)) { tone = 'red'; icon = 'alert'; }
+    else if (/cantieri/.test(t)) { tone = 'green'; icon = 'tool'; }
+    return `<div class="c20-section sec sec--${tone}"><div class="sec__hd"><span class="sec__ic">${ic(icon, 16)}</span><span class="sec__tt"><b>${escHtml(titolo)}</b></span></div>`;
   }
 
   function buildCap20Editor(fieldId, data) {
@@ -5558,11 +5836,7 @@ const App = (() => {
     }
 
     // ── Modalità completa (DEFAULT) ────────────────────────────────────
-    html += `<div class="c20-compact-intro">
-      Tutti i dati della valutazione incendio sono <b>modificabili</b> qui sotto
-      (precompilati dal file JSON dove presente). Il livello di rischio è calcolato
-      automaticamente dalla classificazione.
-    </div>`;
+    html += _alertH('info', '', 'Tutti i dati della valutazione incendio sono <b>modificabili</b> qui sotto (precompilati dal file JSON dove presente). Il livello di rischio è calcolato automaticamente dalla classificazione.');
     // ── Per-area sections ──────────────────────────────────────────────
     (d.aree || []).forEach((area, aIdx) => {
       html += _buildCap20Area(fieldId, aIdx, area, d.aree.length);
@@ -5636,8 +5910,7 @@ const App = (() => {
   function _buildCap20GlobalCompact(fieldId, d) {
     const lf = String(d.livello_formazione || '1');
     return `<div class="c20-global">
-      <div class="c20-section">
-        <div class="c20-section-hdr">DA COMPLETARE</div>
+      ${_c20Open(`Da completare`)}
         <div class="c20-area-fields" style="padding:12px 16px">
           <div class="c20-field-row">
             <label class="c20-field-lbl">Sono presenti cantieri temporanei o mobili?</label>
@@ -5662,8 +5935,7 @@ const App = (() => {
     // "avevo compilato la sezione ma nel documento è rimasto tutto su No").
     // Le risposte compilate qui vengono riportate nel §4.1 del documento.
     setTimeout(() => _loadCap20Strategia(fieldId), 0);
-    return `<div class="c20-section">
-      <div class="c20-section-hdr">STRATEGIA ANTINCENDIO (§4) — rispondi per misura</div>
+    return `${_c20Open(`Strategia antincendio (§4) — rispondi per misura`)}
       <div id="c20-strategia-${fieldId}" class="c20-strategia-body" style="padding:12px 16px">
         <div style="color:var(--gray-600);font-size:12px">Caricamento misure…</div>
       </div>
@@ -5815,8 +6087,7 @@ const App = (() => {
       'Sorgenti causate da attriti','Uso di fiamme libere (lavori a caldo)',
       'Possibile formazione di atmosfere esplosive'];
 
-    html += `<div class="c20-section">
-      <div class="c20-section-hdr">A — PERICOLI DI INCENDIO</div>
+    html += `${_c20Open(`A — Pericoli di incendio`)}
       <div class="c20-3col">`;
 
     html += `<div><div class="c20-col-hdr">Materiali combustibili</div>`;
@@ -5866,8 +6137,7 @@ const App = (() => {
       "La compartimentazione tra le aree non è idonea a evitare la propagazione dell'incendio",
       "L'aerazione, ventilazione e le superfici finestrate non sono sufficienti per smaltire fumi",
     ];
-    html += `<div class="c20-section">
-      <div class="c20-section-hdr">B — CONTESTO E AMBIENTE</div>
+    html += `${_c20Open(`B — Contesto e ambiente`)}
       <table class="c20-table">`;
     bLabels.forEach((lbl, i) => {
       html += _c20Row(lbl, _c20Sn(fieldId, aIdx, 'b', i, (area.b||[])[i]));
@@ -5883,8 +6153,7 @@ const App = (() => {
       "Persone che non hanno familiarità con i luoghi e con le relative vie di esodo",
       'Persone che possono essere incapaci di reagire prontamente in caso di incendio',
     ];
-    html += `<div class="c20-section">
-      <div class="c20-section-hdr">C — NUMERO E TIPOLOGIA OCCUPANTI</div>
+    html += `${_c20Open(`C — Numero e tipologia occupanti`)}
       <div class="c20-occ-row">
         <label>Lavoratori (nr):</label>
         <input type="number" class="c20-num" value="${area.num_lavoratori||0}"
@@ -5904,8 +6173,7 @@ const App = (() => {
       'Presenza di beni tutelati di valore storico, culturale, architettonico o artistico',
       'Presenza di beni di valore economico elevato (beni in deposito, in vendita, in esposizione)',
     ];
-    html += `<div class="c20-section">
-      <div class="c20-section-hdr">D — BENI ESPOSTI A RISCHI DI INCENDIO</div>
+    html += `${_c20Open(`D — Beni esposti a rischi di incendio`)}
       <table class="c20-table">`;
     dLabels.forEach((lbl, i) => {
       html += _c20Row(lbl, _c20Sn(fieldId, aIdx, 'd', i, (area.d||[])[i]));
@@ -5957,9 +6225,9 @@ const App = (() => {
       {key:'e5', label:'E5 — Misure per ridurre danni nei confronti di beni esposti a rischio', items:e5Labels},
     ];
 
-    html += `<div class="c20-section"><div class="c20-section-hdr">E — ELIMINAZIONE/RIDUZIONE PERICOLI INCENDI</div>`;
+    html += `${_c20Open(`E — Eliminazione/riduzione pericoli incendi`)}`;
     eSubs.forEach(({key, label, items}) => {
-      html += `<div class="c20-subsection-hdr">${escHtml(label)}</div>
+      html += `<div class="p-h3 c20-subsection-hdr">${escHtml(label)}</div>
         <table class="c20-table">`;
       items.forEach((lbl, i) => {
         html += _c20Row(lbl, _c20Sn(fieldId, aIdx, key, i, (area[key]||[])[i]));
@@ -5994,8 +6262,7 @@ const App = (() => {
     // Livello EFFETTIVO: quello indicato dal tecnico (cl.livello) ha la precedenza
     // sul calcolo (feedback 2026-10-13 — "deve leggere quello che indicano i tecnici").
     const livello = cl.livello || calcolato;
-    html += `<div class="c20-section">
-      <div class="c20-section-hdr">CLASSIFICAZIONE DEL LIVELLO DI RISCHIO</div>
+    html += `${_c20Open(`Classificazione del livello di rischio`)}
       <table class="c20-table">`;
     classifLabels.forEach((lbl, i) => {
       html += _c20Row(lbl, _c20Sn(fieldId, aIdx, 'cl_c', i, cl[`c${i+1}`]));
@@ -6039,8 +6306,7 @@ const App = (() => {
     let html = `<div class="c20-global">
       <div class="c20-area-title">Gestione dell'Emergenza</div>
 
-      <div class="c20-section">
-        <div class="c20-section-hdr">NECESSITÀ PIANO DI EMERGENZA e PROVE DI EVACUAZIONE</div>
+      ${_c20Open(`Necessità piano di emergenza e prove di evacuazione`)}
         <table class="c20-table">
           <tr><td class="c20-lbl">Luoghi di lavoro ove sono occupati almeno 10 lavoratori</td>
             <td class="c20-val">${_segHtml([{ label: 'Sì', pressed: !!(pe.c1), onclick: `App.onCap20PE('${fieldId}','c1',true)` }, { label: 'No', pressed: !!(!pe.c1), onclick: `App.onCap20PE('${fieldId}','c1',false)` }], { sm: true })}</td></tr>
@@ -6055,8 +6321,7 @@ const App = (() => {
         </div>
       </div>
 
-      <div class="c20-section">
-        <div class="c20-section-hdr">LIVELLO DI RISCHIO AI FINI DELLA FORMAZIONE ANTINCENDIO</div>
+      ${_c20Open(`Livello di rischio ai fini della formazione antincendio`)}
         <div class="c20-lf-row">${_segHtml([1,2,3].map(l => ({ label: `Livello ${l}`, pressed: lf === String(l), onclick: `App.onCap20LF('${fieldId}',${l})` })), { label: 'Livello di rischio ai fini della formazione' })}</div>
         <div class="c20-lf-groups">
           ${[1,2,3].map(l=>`
@@ -6068,16 +6333,14 @@ const App = (() => {
         </div>
       </div>
 
-      <div class="c20-section">
-        <div class="c20-section-hdr">IDONEITÀ TECNICA DEGLI ADDETTI AL SERVIZIO ANTINCENDIO</div>
+      ${_c20Open(`Idoneità tecnica degli addetti al servizio antincendio`)}
         <div class="c20-idon-row">${_segHtml([
           { label: 'Necessaria', pressed: idon === 'necessaria', onclick: `App.onCap20Global('${fieldId}','idoneita_tecnica','necessaria')` },
           { label: 'Non necessaria', pressed: idon !== 'necessaria', onclick: `App.onCap20Global('${fieldId}','idoneita_tecnica','non_necessaria')` }],
           { label: 'Idoneità tecnica' })}</div>
       </div>
 
-      <div class="c20-section">
-        <div class="c20-section-hdr">CANTIERI</div>
+      ${_c20Open(`Cantieri`)}
         <div class="c20-field-row">
           <label class="c20-field-lbl">Sono presenti cantieri temporanei o mobili?</label>
           ${_segHtml([{ label: 'Sì', pressed: !!(d.has_cantieri), onclick: `App.onCap20Global('${fieldId}','has_cantieri',true)` }, { label: 'No', pressed: !!(!d.has_cantieri), onclick: `App.onCap20Global('${fieldId}','has_cantieri',false)` }], { sm: true })}
@@ -6582,14 +6845,11 @@ const App = (() => {
   // Banner "approccio" a tendina: 2 righe di riassunto SEMPRE visibili + una
   // spiegazione approfondita (per un tecnico nuovo) dentro un <details>.
   function _apprBanner(cls, badge, summary, moreHtml) {
-    return `<details class="appr-box appr-box--${cls}">
-      <summary class="appr-head">
-        <span class="appr-badge">${badge}</span>
-        <span class="appr-sum">${summary}</span>
-        <span class="appr-caret" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
-        </span>
-      </summary>
+    const tone = ({ template: 'info', libera: 'success', misto: 'warning', vuoto: 'warning' })[cls] || 'info';
+    const titolo = String(badge || '').trim();
+    const t = titolo ? titolo.charAt(0).toUpperCase() + titolo.slice(1).toLowerCase() + '.' : '';
+    return `<details class="appr-box">
+      <summary class="appr-head">${_alertH(tone, t, summary, `<span class="appr-caret" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>`)}</summary>
       <div class="appr-more">${moreHtml}</div>
     </details>`;
   }
@@ -6651,7 +6911,7 @@ const App = (() => {
 
     return `<div class="c6-editor" id="c6-editor-${fieldId}">
       ${banner}
-      <div class="c6-intro"><div class="c6-intro-t">Come si usa la sezione?</div>Apri ogni <b>gruppo omogeneo</b>: sotto trovi le <b>informazioni scritte dal tecnico esterno</b> (mansione, attività, addetti e i carichi valutati) per aiutarti a scegliere. In base a queste, seleziona le <b>movimentazioni</b> svolte e, per ciascuna, le <b>varianti demografiche</b> (sesso ed età). Ogni variante genera una scheda di valutazione (n° <b>N-S</b>); ogni movimentazione un foglio di calcolo del trasporto (n° <b>N-T</b>).</div>
+      ${_alertH('info', 'Come si usa la sezione?', `Apri ogni <b>gruppo omogeneo</b>: sotto trovi le <b>informazioni scritte dal tecnico esterno</b> (mansione, attività, addetti e i carichi valutati) per aiutarti a scegliere. In base a queste, seleziona le <b>movimentazioni</b> svolte e, per ciascuna, le <b>varianti demografiche</b> (sesso ed età). Ogni variante genera una scheda di valutazione (n° <b>N-S</b>); ogni movimentazione un foglio di calcolo del trasporto (n° <b>N-T</b>).`)}
       ${gruppi.map((g, gi) => _buildC6Gruppo(fieldId, gi, g, cat)).join('')}
       <div class="c6-tot">Totale: <b>${totSchede}</b> scheda/e di valutazione selezionata/e</div>
     </div>`;
@@ -6672,10 +6932,15 @@ const App = (() => {
       ${_cap6Override().includes(g.nome) ? `<div class="c6-ovr">
         <span>Per questo gruppo il tecnico esterno aveva fatto una <b>valutazione specifica</b>: qui si usano invece i modelli del catalogo.</span>
         <button type="button" class="c6n-group-tpl" onclick="App.cap6UsaTemplate('${fieldId}', 0, false, ['${escAttr(g.nome)}'])">Torna alla valutazione specifica</button></div>` : ''}
+      <div class="c6-sec-wrap">
+      ${_secOpen('blue', 'file_text', 'Informazioni del tecnico', 'Mansione, attività e carichi indicati nel sopralluogo')}
       ${_c6InfoPanel(g)}
-      <div class="c6-mov-hdr">Seleziona le movimentazioni svolte e le varianti (sesso · età)</div>
+      ${_secClose()}
+      ${_secOpen('green', 'check', 'Movimentazioni svolte', 'Scegli le movimentazioni e le varianti (sesso · età)')}
       <div class="c6-mov-list">
         ${cat.map(m => _buildC6MovRow(fieldId, gi, g, m)).join('')}
+      </div>
+      ${_secClose()}
       </div>
     </details>`;
   }
@@ -6781,10 +7046,10 @@ const App = (() => {
     if (!schede.length) {
       const mod = _cap6Modalita();
       if (mod === 'template' || mod === 'misto') {
-        box.innerHTML = `<div class="cap2-section-label">Schede di calcolo</div>
+        box.innerHTML = `<div class="p-h3 cap2-section-label">Schede di calcolo</div>
           <p class="cap14-note">Approccio <b>template</b>: le schede di calcolo vengono lette dai modelli del catalogo e <b>disegnate in modo nativo all'esportazione</b> (nessun Excel). Seleziona movimentazioni e varianti qui sopra.</p>${_cap6AddHtml(fieldId)}`;
       } else {
-        box.innerHTML = `<div class="cap2-section-label">Schede di calcolo</div>
+        box.innerHTML = `<div class="p-h3 cap2-section-label">Schede di calcolo</div>
           <p class="cap14-note">Nessuna valutazione specifica nel file del cliente. Scegli i template qui sopra oppure aggiungi una valutazione specifica.</p>${_cap6AddHtml(fieldId)}`;
       }
       return;
@@ -6832,14 +7097,14 @@ const App = (() => {
             <b>Aggiungi una scheda S a questa movimentazione</b> (si aggancia alla stessa scheda T):
             <select id="c6add-sex-${g.mov}"><option value="M">Maschi</option><option value="F">Femmine</option></select>
             <select id="c6add-eta-${g.mov}"><option value="20-45">20–45 anni</option><option value="altro">Oltre 45 anni</option></select>
-            <button type="button" class="btn btn-outline btn-sm" onclick="App.cap6AddS(${g.mov})">+ Aggiungi scheda S</button>
+            ${_addRowH(`App.cap6AddS(${g.mov})`, 'Aggiungi scheda S')}
             <button type="button" class="btn btn-ghost btn-sm c6n-delmov" onclick="App.cap6DelMov(${g.mov})">Elimina movimentazione</button>
           </div>` : ''}
         </div>
       </details>`;
     }).join('');
 
-    box.innerHTML = `<div class="cap2-section-label">Schede di calcolo — MMC</div>
+    box.innerHTML = `<div class="p-h3 cap2-section-label">Schede di calcolo — MMC</div>
       ${groupsHtml}
       ${_cap6AddHtml(fieldId)}
       ${schede.some(x => x.origine === 'libera') ? '<div style="margin:6px 0"><button type="button" class="btn btn-ghost btn-sm" onclick="App.cap6Ripristina()">↺ Ripristina le schede originali</button></div>' : ''}
@@ -7147,7 +7412,7 @@ const App = (() => {
     const inp = (id, lbl, type, ph) => `<label class="c6n-f"><span>${lbl}</span>
       <input type="${type || 'text'}" ${type === 'number' ? 'step="any"' : ''} id="c6a-${id}-${fieldId}" placeholder="${ph || ''}"></label>`;
     return `<div class="c7n-add">
-      <button type="button" class="btn btn-outline" onclick="App.cap6ToggleAdd('${fieldId}')">+ Aggiungi valutazione specifica</button>
+      ${_addBlockH(`App.cap6ToggleAdd('${fieldId}')`, 'Aggiungi valutazione specifica')}
       <div class="c7n-add-form" id="c6a-form-${fieldId}" hidden>
         <div class="c6n-row2">
           <label class="c6n-f"><span>Gruppo omogeneo</span><select id="c6a-gr-${fieldId}">${opts || '<option value="">—</option>'}</select></label>
@@ -7389,13 +7654,94 @@ const App = (() => {
     saveChapterDraft();
   }
 
+  /* ── Strumenti di misura aggiunti dal tecnico (salvati in locale: restano per sempre) ── */
+  async function _strumentiCarica() {
+    try { const r = await call('strumenti_lista'); state.strumenti = (r && r.strumenti) || { fonometri: [], vibrometri: [] }; }
+    catch (e) { state.strumenti = state.strumenti || { fonometri: [], vibrometri: [] }; }
+  }
+  const _strCustom = k => ((state.strumenti || {})[k] || []);
+  const STR_SCHEMA = {
+    fonometri: { titolo: 'fonometro', gruppi: [
+      ['fonometro', 'Fonometro', [['marca', 'Marca e modello'], ['matricola', 'N. matricola'], ['data', 'Data taratura'], ['cert', 'Certificato di taratura n.'], ['registro', 'Registro di laboratorio']]],
+      ['calibratore', 'Calibratore', [['marca', 'Marca e modello'], ['matricola', 'N. matricola'], ['data', 'Data taratura'], ['cert', 'Certificato di taratura n.'], ['registro', 'Registro di laboratorio']]]] },
+    vibrometri: { titolo: 'vibrometro', gruppi: [
+      ['vibrometro', 'Vibrometro multicanale', [['modello', 'Modello e matricola']]],
+      ['hav', 'Accelerometro mano-braccio', [['modello', 'Modello'], ['data', 'Data taratura'], ['matricola', 'N. matricola'], ['cert', 'Certificato di taratura n.'], ['registro', 'Registro di laboratorio']]],
+      ['wbv', 'Accelerometro corpo intero', [['modello', 'Modello'], ['data', 'Data taratura'], ['matricola', 'N. matricola'], ['cert', 'Certificato di taratura n.'], ['registro', 'Registro di laboratorio']]]] },
+  };
+  function strumentoApri(kind, fieldId, sid) {
+    const sch = STR_SCHEMA[kind]; if (!sch) return;
+    const cur = sid ? (_strCustom(kind).find(x => x.id === sid) || {}) : {};
+    const campi = sch.gruppi.map(([gk, gl, fs]) => `
+      <div class="strm-grp"><div class="strm-gt">${escHtml(gl)}</div>
+        <div class="strm-grid">${fs.map(([fk, fl]) => `
+          <label class="strm-f"><span>${escHtml(fl)}</span>
+            <input type="text" data-g="${gk}" data-k="${fk}" value="${escAttr(((cur[gk] || {})[fk]) || '')}"></label>`).join('')}</div></div>`).join('');
+    const classe = kind === 'fonometri' ? `
+      <label class="strm-f"><span>Classe di precisione</span>
+        <select id="strm-classe"><option value="I"${cur.classe !== 'II' ? ' selected' : ''}>Classe I</option><option value="II"${cur.classe === 'II' ? ' selected' : ''}>Classe II</option></select></label>` : '';
+    const ov = document.createElement('div'); ov.className = 'strm-overlay'; ov.id = 'strm-overlay';
+    ov.innerHTML = `<div class="strm-box" role="dialog" aria-label="Nuovo ${sch.titolo}">
+      <div class="strm-hd"><b>${sid ? 'Modifica' : 'Aggiungi'} ${sch.titolo}</b>
+        <button type="button" class="ck-x" onclick="document.getElementById('strm-overlay').remove()">✕</button></div>
+      <div class="strm-bd">
+        <label class="strm-f"><span>Nome dello strumento (come comparirà nell'elenco)</span>
+          <input type="text" id="strm-label" value="${escAttr(cur.label || '')}" placeholder="${kind === 'fonometri' ? 'Es. Fonometro Mario Rossi' : 'Es. Vibrometro Mario Rossi'}"></label>
+        ${classe}${campi}
+        <p class="strm-note">Resta salvato su questo computer: lo ritrovi in tutti i clienti e dopo ogni aggiornamento.</p>
+      </div>
+      <div class="strm-ft">
+        ${sid ? `<button type="button" class="btn btn-ghost btn-sm" style="margin-right:auto;color:#b42318" onclick="App.strumentoElimina('${kind}','${fieldId}','${sid}')">Elimina</button>` : ''}
+        <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('strm-overlay').remove()">Annulla</button>
+        <button type="button" class="btn btn-primary btn-sm" onclick="App.strumentoSalva('${kind}','${fieldId}','${sid || ''}')">Salva strumento</button>
+      </div></div>`;
+    document.body.appendChild(ov);
+    document.getElementById('strm-label')?.focus();
+  }
+  async function strumentoSalva(kind, fieldId, sid) {
+    const lab = (document.getElementById('strm-label')?.value || '').trim();
+    if (!lab) { toast('Scrivi il nome dello strumento', 'error'); return; }
+    const o = { id: sid || '', label: lab };
+    if (kind === 'fonometri') o.classe = document.getElementById('strm-classe')?.value || 'I';
+    document.querySelectorAll('#strm-overlay input[data-g]').forEach(i => { (o[i.dataset.g] = o[i.dataset.g] || {})[i.dataset.k] = i.value.trim(); });
+    const r = await call('strumenti_salva', kind, o);
+    if (!r || r.error) { toast(r?.error || 'Salvataggio non riuscito', 'error'); return; }
+    state.strumenti = r.strumenti;
+    document.getElementById('strm-overlay')?.remove();
+    _strumentoScegli(kind, fieldId, r.strumento.id);
+    toast('Strumento salvato su questo computer', 'success');
+  }
+  async function strumentoElimina(kind, fieldId, sid) {
+    if (!confirm('Eliminare questo strumento dall\'elenco?')) return;
+    const r = await call('strumenti_elimina', kind, sid);
+    if (!r || r.error) { toast(r?.error || 'Eliminazione non riuscita', 'error'); return; }
+    state.strumenti = r.strumenti;
+    document.getElementById('strm-overlay')?.remove();
+    _strumentoScegli(kind, fieldId, '');
+  }
+  // seleziona lo strumento nel capitolo (10 = fonometro, 11 = vibrometro) e ridisegna la maschera
+  function _strumentoScegli(kind, fieldId, sid) {
+    const ed = state.formValues[fieldId]; if (!ed) return;
+    const obj = sid ? _strCustom(kind).find(x => x.id === sid) : null;
+    ed.strumenti_custom = (ed.strumenti_custom || []).filter(x => x.id !== sid);
+    if (obj) ed.strumenti_custom.push(obj);
+    if (kind === 'fonometri') { if (sid || String(ed.fonometro_tipo || '').startsWith('CUSTOM_')) ed.fonometro_tipo = sid; _c10Rebuild(fieldId); }
+    else { if (sid || String(ed.accelerometro || '').startsWith('CUSTOM_')) ed.accelerometro = sid || '9'; _c11Rebuild(fieldId); }
+  }
+  function _strBtns(kind, fieldId, selId) {
+    const nome = STR_SCHEMA[kind].titolo;
+    const mod = String(selId || '').startsWith('CUSTOM_')
+      ? `<button type="button" class="btn btn-ghost btn-sm" onclick="App.strumentoApri('${kind}','${fieldId}','${selId}')">Modifica questo ${nome}</button>` : '';
+    return `<div class="strm-actions"><button type="button" class="btn btn-outline btn-sm" onclick="App.strumentoApri('${kind}','${fieldId}','')">+ Aggiungi nuovo ${nome}</button>${mod}</div>`;
+  }
+
   function buildCap10Editor(fieldId, data) {
     const ed = state.formValues[fieldId] || {};
     const fonId = ed.fonometro_tipo || '';
     const gruppi = ed.gruppi_omogenei || [];
     const prescrizioni = ed.prescrizioni || {};
 
-    const optsFon = C10_FONOMETRI.map(f =>
+    const optsFon = C10_FONOMETRI.concat(_strCustom('fonometri')).map(f =>
       `<option value="${f.id}"${f.id === fonId ? ' selected' : ''}>${escHtml(f.label)} (Classe ${f.classe})</option>`
     ).join('');
 
@@ -7408,18 +7754,13 @@ const App = (() => {
       </label>`).join('');
 
     return `<div class="c10-editor" id="c10-editor-${fieldId}">
-      <div class="c10-help">
-        <div class="c10-help-title">${ic('info', 15)} Come si compila questo capitolo</div>
-        <p class="c10-help-text">I dati arrivano dalle misurazioni inserite in Presidia (sezione Rumore). Qui puoi controllarli e correggerli: i calcoli (LEX,8h, incertezza, verifica DPI, rischio) si aggiornano da soli per ogni gruppo omogeneo.</p>
-        <ol class="c10-help-steps">
+      ${_alertH('info', 'Come si compila questo capitolo.', `I dati arrivano dalle misurazioni inserite in Presidia (sezione Rumore). Qui puoi controllarli e correggerli: i calcoli (LEX,8h, incertezza, verifica DPI, rischio) si aggiornano da soli per ogni gruppo omogeneo.`, `<ol >
           <li><b>Strumento</b> — fonometro usato per le misure.</li>
           <li><b>Gruppi omogenei</b> — per ciascuno: attrezzature, tempi di esposizione e livelli misurati; sotto trovi i risultati finali.</li>
           <li><b>Prescrizioni</b> — misure di riduzione del rischio.</li>
-        </ol>
-      </div>
+        </ol>`)}
 
-      <div class="c10-section">
-        <div class="c10-section-hdr"><span class="c10-step">1</span> Strumento di misura</div>
+      ${_sec('blue', 'tool', 'Strumento di misura', 'Il fonometro usato per le misure', `
         <div class="c10-row">
           <label class="c10-lbl">Fonometro utilizzato</label>
           <select class="c10-sel" onchange="App.onC10Fonometro('${fieldId}',this.value)">
@@ -7427,19 +7768,14 @@ const App = (() => {
             ${optsFon}
           </select>
         </div>
-      </div>
+        ${_strBtns('fonometri', fieldId, fonId)}`)}
 
-      <div class="c10-section">
-        <div class="c10-section-hdr"><span class="c10-step">2</span> Gruppi omogenei esposti al rumore</div>
-        <div class="c10-section-desc">Un blocco per ogni gruppo omogeneo: apri il gruppo per vedere o modificare dati e risultati.</div>
+      ${_sec('amber', 'users', 'Gruppi omogenei esposti al rumore', 'Apri un gruppo per vedere o modificare dati e risultati', `
         ${gruppiHtml || `<div class="c10-empty-hint">Nessun gruppo con misurazioni di rumore nel JSON. Aggiungine uno per iniziare.</div>`}
-        <button class="c10-add-btn" onclick="App.onC10AddGruppo('${fieldId}')">${ic('plus', 13)} Aggiungi gruppo omogeneo</button>
-      </div>
+        ${_addBlockH(`App.onC10AddGruppo('${fieldId}')`, 'Aggiungi gruppo omogeneo')}`)}
 
-      <div class="c10-section">
-        <div class="c10-section-hdr"><span class="c10-step">3</span> Prescrizioni e misure di riduzione</div>
-        <div class="c10-prescrizioni">${prescHtml}</div>
-      </div>
+      ${_sec('green', 'shield', 'Prescrizioni e misure di riduzione', 'Spunta le misure da riportare nel documento', `
+        <div class="c10-prescrizioni">${prescHtml}</div>`)}
     </div>`;
   }
 
@@ -7502,7 +7838,7 @@ const App = (() => {
           <tbody>${righe || `<tr><td colspan="7" class="c10-empty-hint">Nessuna misurazione.</td></tr>`}</tbody>
         </table>
         <div class="c10-tot" id="c10-tot-${fieldId}-${gi}">${_c10TotHtml(g)}</div>
-        <button class="c10-add-sm-btn" onclick="App.onC10AddMisura('${fieldId}',${gi})">${ic('plus', 12)} Aggiungi attrezzatura</button>
+        ${_addRowH(`App.onC10AddMisura('${fieldId}',${gi})`, 'Aggiungi attrezzatura')}
       </div>
 
       <div class="c10-postazioni-section">
@@ -7561,6 +7897,7 @@ const App = (() => {
   function onC10Fonometro(fieldId, val) {
     const ed = state.formValues[fieldId]; if (!ed) return;
     ed.fonometro_tipo = val;
+    ed.strumenti_custom = String(val).startsWith('CUSTOM_') ? _strCustom('fonometri').filter(x => x.id === val) : [];
     _c10Rebuild(fieldId);
   }
 
@@ -7740,7 +8077,7 @@ const App = (() => {
 
     const tot = gruppi.reduce((a, g) => a + (g.schede || []).length, 0);
     return `<div class="c6-editor" id="c7-editor-${fieldId}">${banner}
-      <div class="c6-intro">Apri ogni <b>gruppo omogeneo</b>: sotto trovi le <b>informazioni scritte dal tecnico esterno</b> per aiutarti a scegliere. Seleziona le <b>schede</b> (attività) dei movimenti ripetitivi svolti: in esportazione il foglio OCRA del modello è disegnato in modo nativo nel Word. Ogni gruppo può avere più schede.</div>
+      ${_alertH('info', '', `Apri ogni <b>gruppo omogeneo</b>: sotto trovi le <b>informazioni scritte dal tecnico esterno</b> per aiutarti a scegliere. Seleziona le <b>schede</b> (attività) dei movimenti ripetitivi svolti: in esportazione il foglio OCRA del modello è disegnato in modo nativo nel Word. Ogni gruppo può avere più schede.`)}
       ${gruppi.map((g, gi) => _buildC7Gruppo(fieldId, gi, g, cat)).join('')}
       <div class="c6-tot">Totale: <b>${tot}</b> scheda/e selezionata/e</div>
     </div>`;
@@ -7765,8 +8102,11 @@ const App = (() => {
         <span class="c6-gruppo-tit"><b>Gruppo ${g.numero}</b> — ${escHtml(g.nome || '')}</span>
         <span class="c6-gruppo-badge${sel.length ? ' on' : ''}">${sel.length} scheda/e</span>
       </summary>
+      <div class="c6-sec-wrap">
+      ${_secOpen('blue', 'file_text', 'Informazioni del tecnico', 'Mansione e attività indicate nel sopralluogo')}
       ${_c7InfoPanel(g)}
-      <div class="c6-mov-hdr">Seleziona le schede (attività) dei movimenti ripetitivi svolti</div>
+      ${_secClose()}
+      ${_secOpen('green', 'check', 'Schede dei movimenti ripetitivi', 'Includi le attività svolte dal gruppo')}
       <div class="c6-mov-list">
         ${cat.map(s => {
           const on = sel.includes(s.key);
@@ -7778,6 +8118,8 @@ const App = (() => {
             </div>
           </div>`;
         }).join('')}
+      </div>
+      ${_secClose()}
       </div>
     </details>`;
   }
@@ -7914,7 +8256,7 @@ const App = (() => {
     }
     const tot = gruppi.reduce((a, g) => a + (g.modelli || []).length, 0);
     return `<div class="c6-editor" id="c6b-editor-${fieldId}">${banner}
-      <div class="c6-intro">Apri ogni <b>gruppo omogeneo</b> e includi i <b>modelli</b> di traino/spinta svolti. Senza nessun modello selezionato il capitolo mantiene la scheda d'esempio del template, da completare a mano.</div>
+      ${_alertH('info', '', `Apri ogni <b>gruppo omogeneo</b> e includi i <b>modelli</b> di traino/spinta svolti. Senza nessun modello selezionato il capitolo mantiene la scheda d'esempio del template, da completare a mano.`)}
       ${gruppi.map((g, gi) => _buildC6bGruppo(fieldId, gi, g, cat)).join('')}
       <div class="c6-tot">Totale: <b>${tot}</b> modello/i selezionato/i</div>
     </div>`;
@@ -8058,7 +8400,7 @@ const App = (() => {
   function _cap6bAddHtml(fieldId) {
     const opts = _availableGroupNames().map(n => `<option value="${escAttr(n)}">${escHtml(n)}</option>`).join('');
     return `<div class="c7n-add">
-      <button type="button" class="btn btn-outline" onclick="App.cap6bToggleAdd('${fieldId}')">+ Aggiungi valutazione specifica</button>
+      ${_addBlockH(`App.cap6bToggleAdd('${fieldId}')`, 'Aggiungi valutazione specifica')}
       <div class="c7n-add-form" id="c6bn-add-${fieldId}" hidden>
         <div class="c6n-row2">
           <label class="c6n-f"><span>Gruppo omogeneo</span>
@@ -8285,7 +8627,7 @@ const App = (() => {
     const nomi = _availableGroupNames();
     const opts = nomi.map(n => `<option value="${escAttr(n)}">${escHtml(n)}</option>`).join('');
     return `<div class="c7n-add">
-      <button type="button" class="btn btn-outline" onclick="App.cap7ToggleAdd('${fieldId}')">+ Aggiungi valutazione specifica</button>
+      ${_addBlockH(`App.cap7ToggleAdd('${fieldId}')`, 'Aggiungi valutazione specifica')}
       <div class="c7n-add-form" id="c7n-add-${fieldId}" hidden>
         <div class="c6n-row2">
           <label class="c6n-f"><span>Gruppo omogeneo</span>
@@ -8589,7 +8931,7 @@ const App = (() => {
     return `
     <div class="c17-editor">
       <div class="c17-section">
-        <div class="c17-section-hdr">Tipo di attività aziendale</div>
+        <div class="p-h3 c17-section-hdr">Tipo di attività aziendale</div>
         <div class="c17-section-body">
           <select class="c17-settore-sel" data-searchable="1" onchange="App.onC17Settore('${fieldId}',this.value)">
             <option value="">— Seleziona il settore di attività —</option>
@@ -8808,7 +9150,8 @@ const App = (() => {
     const gr = (d.versione === 2 && Array.isArray(d.gruppi)) ? d.gruppi : [];
     state.formValues[fieldId] = {
       versione: 2,
-      accelerometro: String(d.accelerometro || '9') === '11' ? '11' : '9',
+      accelerometro: String(d.accelerometro || '9').startsWith('CUSTOM_') ? String(d.accelerometro) : (String(d.accelerometro || '9') === '11' ? '11' : '9'),
+      strumenti_custom: Array.isArray(d.strumenti_custom) ? d.strumenti_custom : [],
       gruppi: gr.length ? gr : [_c11DefaultGruppo(1)],
       prescrizioni_generali: Object.assign({}, genDefaults, d.prescrizioni_generali || {}),
     };
@@ -8865,26 +9208,20 @@ const App = (() => {
         <span>${escHtml(label)}</span>
       </label>`).join('');
     return `<div class="c11-editor" id="c11-editor-${fieldId}">
-      <div class="c11-section">
-        <div class="c11-section-hdr">Strumentazione — accelerometro usato in sede di sopralluogo</div>
-        <div style="padding:14px 18px;display:flex;gap:18px;flex-wrap:wrap">
+      ${_sec('blue', 'tool', 'Strumentazione', 'Accelerometro usato in sede di sopralluogo', `
+        <div style="display:flex;gap:18px;flex-wrap:wrap">
           ${_segHtml([
-            { label: 'Accelerometro n. 9 (Marche)', pressed: ed.accelerometro !== '11', onclick: `App.onC11Acc('${fieldId}','9')` },
-            { label: 'Accelerometro n. 11 (Liguria)', pressed: ed.accelerometro === '11', onclick: `App.onC11Acc('${fieldId}','11')` }],
-            { id: `c11-acc-${fieldId}`, label: 'Accelerometro usato al sopralluogo' })}
+            { label: 'Accelerometro n. 9 (Marche)', pressed: ed.accelerometro === '9' || !ed.accelerometro, onclick: `App.onC11Acc('${fieldId}','9')` },
+            { label: 'Accelerometro n. 11 (Liguria)', pressed: ed.accelerometro === '11', onclick: `App.onC11Acc('${fieldId}','11')` }]
+            .concat(_strCustom('vibrometri').map(v => ({ label: escHtml(v.label), pressed: ed.accelerometro === v.id, onclick: `App.onC11Acc('${fieldId}','${v.id}')` })))
+            , { id: `c11-acc-${fieldId}`, label: 'Accelerometro usato al sopralluogo' })}
         </div>
-      </div>
-      <div class="c11-section">
-        <div class="c11-section-hdr">Gruppi omogenei esposti a vibrazioni</div>
-        <div style="padding:14px 18px">
-          ${(ed.gruppi || []).map((g, gi) => _c11GruppoHtml(fieldId, gi, g)).join('')}
-          <button class="c11-add-btn" onclick="App.onC11AddGruppo('${fieldId}')">+ Aggiungi gruppo omogeneo</button>
-        </div>
-      </div>
-      <div class="c11-section">
-        <div class="c11-section-hdr">Misure di prevenzione e protezione generali</div>
-        <div style="padding:14px 18px"><div class="c11-prescrizioni">${presGenHtml}</div></div>
-      </div>
+        ${_strBtns('vibrometri', fieldId, ed.accelerometro)}`)}
+      ${_sec('amber', 'users', 'Gruppi omogenei esposti a vibrazioni', 'Mano-braccio (HAV) e corpo intero (WBV) per ciascun gruppo', `
+        ${(ed.gruppi || []).map((g, gi) => _c11GruppoHtml(fieldId, gi, g)).join('')}
+        ${_addBlockH(`App.onC11AddGruppo('${fieldId}')`, 'Aggiungi gruppo omogeneo')}`)}
+      ${_sec('green', 'shield', 'Misure di prevenzione e protezione generali', 'Spunta quelle da riportare nel documento', `
+        <div class="c11-prescrizioni">${presGenHtml}</div>`)}
     </div>`;
   }
 
@@ -8950,7 +9287,7 @@ const App = (() => {
           <tfoot><tr class="c11-total-row"><td colspan="7" class="c11-total-lbl">A(8) [m/s²]</td>
             <td class="c11-total-val" id="${idp}-tot"></td><td></td></tr></tfoot>
         </table></div>
-        <button class="c11-add-sm-btn" onclick="App.onC11AddAtt('${fieldId}',${gi},'${kind}')">+ Aggiungi attrezzatura ${hav ? 'HAV' : 'WBV'}</button>
+        ${_addRowH(`App.onC11AddAtt('${fieldId}',${gi},'${kind}')`, 'Aggiungi attrezzatura ' + (hav ? 'HAV' : 'WBV'))}
         <div class="c11-result-row" id="${idp}-esito"></div>
         <div class="c11-presc-section">
           <div class="c11-subsec-hdr">Misure di prevenzione e protezione — ${hav ? 'mano-braccio' : 'corpo intero'}</div>
@@ -8980,7 +9317,9 @@ const App = (() => {
 
   function _c11Post(fieldId, gi) { _c11Risultati(fieldId, gi); saveChapterDraft(); }
 
-  function onC11Acc(fieldId, v) { const ed = state.formValues[fieldId]; if (!ed) return; ed.accelerometro = v; _segSet(document.getElementById(`c11-acc-${fieldId}`), v === '11' ? 1 : 0); saveChapterDraft(); }
+  function onC11Acc(fieldId, v) { const ed = state.formValues[fieldId]; if (!ed) return; ed.accelerometro = v;
+    ed.strumenti_custom = String(v).startsWith('CUSTOM_') ? _strCustom('vibrometri').filter(x => x.id === v) : [];
+    _c11Rebuild(fieldId); }
   function onC11GruppoField(fieldId, gi, key, value) {
     const ed = state.formValues[fieldId]; if (!ed || !ed.gruppi[gi]) return;
     ed.gruppi[gi][key] = value;
@@ -9249,10 +9588,68 @@ const App = (() => {
     let avvisi = [];
     try { avvisi = await call('controlla_dati', path) || []; } catch (e) { avvisi = []; }
     const box = document.getElementById('cl-warnings');
-    if (!box || !avvisi.length) return;
+    if (!box) return;
+    const aperto = document.getElementById('cl-warn-list')?.style.display === 'block';
     box.innerHTML = _wxBox(avvisi, 'cl-warn-list', 'cl-warn-chev', 'toggleChecklistWarn', '');
-    box.querySelectorAll('[data-cl-goto]').forEach(el =>
-      el.addEventListener('click', () => gotoChecklistField(el.getAttribute('data-cl-goto'))));
+    if (aperto && avvisi.length) { const l = document.getElementById('cl-warn-list'); if (l) { l.style.display = 'block'; l.closest('.wx')?.classList.add('open'); } }
+    _wxBind(box, true);
+  }
+
+  // Controllo dati in TEMPO REALE mentre si compila la checklist: si ricontrolla la bozza (senza salvare)
+  let _clWarnT = null;
+  function _clWarnLive() {
+    clearTimeout(_clWarnT);
+    _clWarnT = setTimeout(async () => {
+      if (!document.getElementById('checklist-overlay') || !state.checklistDraft) return;
+      let avvisi = [];
+      try { avvisi = await call('controlla_dati', '', state.checklistDraft) || []; } catch (e) { avvisi = []; }
+      if (!Array.isArray(avvisi)) avvisi = [];
+      const box = document.getElementById('cl-warnings'); if (!box) return;
+      const aperto = document.getElementById('cl-warn-list')?.style.display === 'block';
+      box.innerHTML = _wxBox(avvisi, 'cl-warn-list', 'cl-warn-chev', 'toggleChecklistWarn', '');
+      if (aperto && avvisi.length) { const l = document.getElementById('cl-warn-list'); if (l) { l.style.display = 'block'; l.closest('.wx')?.classList.add('open'); } }
+      _wxBind(box, true);
+    }, 700);
+  }
+
+  // Clic su una segnalazione: apre la maschera del capitolo e ne evidenzia lo spazio da completare
+  function _wxBind(box, dalChecklist) {
+    box.querySelectorAll('[data-cap-goto]').forEach(el => el.addEventListener('click', () => {
+      const a = ((state.warnLists || {})[el.getAttribute('data-wl')] || [])[parseInt(el.getAttribute('data-wi'), 10)];
+      state.pendingFocus = a ? { cap: String(a.cap_id), msg: a.messaggio, fix: a.soluzione || '', campo: a.campo || '', idx: (a.idx === undefined ? null : a.idx) } : null;
+      if (dalChecklist) closeChecklist();
+      editChapter(el.getAttribute('data-cap-goto'));
+    }));
+  }
+
+  function _applyPendingFocus() {
+    const pf = state.pendingFocus;
+    if (!pf || String(pf.cap) !== String(state.currentChapter)) return;
+    state.pendingFocus = null;
+    const cont = document.getElementById('manual-sections');
+    if (!cont) return;
+    document.getElementById('warn-focus')?.remove();
+    cont.insertAdjacentHTML('afterbegin', _alertH('warning', 'Da completare:',
+      `${escHtml(pf.msg || '')}`,
+      `${pf.fix ? `<p class="p-alert__hint" style="margin-top:6px"><b>Come risolvere:</b> ${escHtml(pf.fix)}</p>` : ''}
+       <button type="button" class="p-btn p-btn--sm" style="margin-top:8px" onclick="document.getElementById('warn-focus').remove()">Ho capito</button>`,
+      'id="warn-focus"'));
+    // spazio da evidenziare: gruppo/locale indicato, altrimenti il campo, altrimenti l'intero capitolo
+    let el = null;
+    if (pf.campo === 'cap2_gruppi' && pf.idx !== null) el = document.getElementById(`cap2-g${pf.idx}`);
+    else if (pf.campo === 'cap3_locali' && pf.idx !== null) el = document.getElementById(`cap3-l${pf.idx}`);
+    if (!el && pf.campo) el = document.querySelector(`[data-field-id="${pf.campo}"]`) || document.getElementById(`field-${pf.campo}`)?.closest('.field-wrap, [data-field-id]');
+    if (el) {
+      const body = el.querySelector(':scope > .cap2-accordion-body'); if (body) body.classList.add('open');
+      let d = el.closest('details'); while (d) { d.open = true; d = d.parentElement && d.parentElement.closest('details'); }
+      el.classList.add('warn-focus-target');
+      const inp = el.querySelector('input:not([type=checkbox]), textarea, select');
+      const stop = () => el.classList.remove('warn-focus-target');
+      el.addEventListener('input', stop, { once: true }); el.addEventListener('change', stop, { once: true });
+      setTimeout(() => { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (inp) { try { inp.focus({ preventScroll: true }); } catch (e) {} } }, 120);
+    } else {
+      const w = document.getElementById('warn-focus'); if (w) { w.classList.add('warn-focus-target'); w.scrollIntoView({ block: 'start' }); }
+    }
   }
 
   function closeChecklist() {
@@ -9442,7 +9839,7 @@ const App = (() => {
   }
 
   function _clRenderArray(arr, path) {
-    const addBtn = `<button class="cl-add-btn" data-cl-action="add-item" data-cl-path="${_clPathAttr(path)}">+ Aggiungi</button>`;
+    const addBtn = `<button type="button" class="p-btn p-btn--sm p-add-row" data-cl-action="add-item" data-cl-path="${_clPathAttr(path)}">${ic('plus', 14)} Aggiungi</button>`;
     // Lista compatta di oggetti mono-campo (attrezzature, ruoli…): solo i valori
     if (_clIsSimpleObjList(arr)) {
       const key = _clVisibleKeys(arr[0])[0];
@@ -9588,6 +9985,7 @@ const App = (() => {
     }
     const [parent, key] = _clRef(path);
     if (parent) parent[key] = val;
+    _clWarnLive();
   }
 
   function _onChecklistClick(e) {
@@ -10032,7 +10430,18 @@ const App = (() => {
   }
 
   /* ── Config ─────────────────────────────────────────────────────────── */
+  // «Indietro» da Impostazioni / RAS: torna alla schermata di provenienza (cliente + sezione), altrimenti Home
+  function _ricordaProvenienza() {
+    if (state.view === 'client' && state.currentClient?.id) state.tornaA = { id: state.currentClient.id, sez: state.clientSection };
+    else if (state.view === 'home') state.tornaA = null;
+  }
+  function tornaIndietroDa() {
+    const t = state.tornaA; state.tornaA = null;
+    if (t && state.history.find(c => c.id === t.id)) showClient(t.id, t.sez); else showHome();
+  }
+
   async function showConfig() {
+    _ricordaProvenienza();
     const cfg = await call('get_config') || {};
     state.config = cfg;
     const nomeEl = document.getElementById('cfg-nome-utente');
@@ -10056,7 +10465,7 @@ const App = (() => {
       <div class="survey-email-card release-modal">
         <h3>Note di rilascio</h3>
         <p class="release-copyright">Il presente software è stato ideato e sviluppato da
-        <strong>Marco Mancuso</strong>. Opera tutelata ai sensi della normativa vigente in materia
+        <strong>Marco Mancuso</strong> e <strong>Sara Carlorecchio</strong>. Opera tutelata ai sensi della normativa vigente in materia
         di diritto d'autore e proprietà intellettuale. Tutti i diritti sono riservati al titolare.
         È fatto espresso divieto di riproduzione, distribuzione, vendita, sublicenza, modifica o
         qualsiasi forma di utilizzo del software — in tutto o in parte — senza previa autorizzazione
@@ -10317,6 +10726,22 @@ const App = (() => {
 
   /* Selettore Sì/No e scelte brevi (DESIGN.md §5.2): stesso markup di PUI.seg(), in forma di stringa HTML.
      opts: [{label, onclick, pressed, id}]. L'opzione scelta ha aria-pressed="true" (blu pieno, sempre). */
+  // ── Avvisi (Passaggio 4): stesso markup di PUI.alert (testo con HTML ammesso) ──
+  const _ALERT_IC = {
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/>',
+    success: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/>',
+    warning: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',
+    danger: '<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>'
+  };
+  const _alertIcon = (tone) => `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${_ALERT_IC[tone] || _ALERT_IC.info}</svg>`;
+  const _alertH = (tone, title, bodyHtml, extraHtml = '', attrs = '') =>
+    `<div class="p-alert p-alert--${tone}" role="${tone === 'danger' ? 'alert' : 'note'}" ${attrs}><span class="p-alert__icon">${_alertIcon(tone)}</span><div class="p-alert__body"><p>${title ? `<span class="p-alert__title">${title}</span> ` : ''}${bodyHtml}</p>${extraHtml}</div></div>`;
+
+  // ── Pulsanti (Passaggio 3): stesso markup di PUI.addRow / PUI.addBlock / PUI.removeButton ──
+  const _addRowH   = (onclick, label, attrs = '') => `<button type="button" class="p-btn p-btn--sm p-add-row" ${attrs} onclick="${onclick}">${ic('plus', 14)} ${label}</button>`;
+  const _addBlockH = (onclick, label) => `<button type="button" class="p-add-block" onclick="${onclick}">+ ${label}</button>`;
+  const _rmH       = (onclick, label = 'Elimina') => `<button type="button" class="p-btn p-btn--icon p-btn--danger" aria-label="${label}" title="${label}" onclick="${onclick}">${ic('x', 16)}</button>`;
+
   function _segHtml(opts, o = {}) {
     return `<div class="p-seg${o.sm ? ' p-seg--sm' : ''}"${o.id ? ` id="${o.id}"` : ''} role="group" aria-label="${escAttr(o.label || '')}">` +
       opts.map(x => `<button type="button" class="p-seg__opt"${x.id ? ` id="${x.id}"` : ''} aria-pressed="${x.pressed ? 'true' : 'false'}"${x.onclick ? ` onclick="${x.onclick}"` : ''}${x.attrs || ''}>${x.label}</button>`).join('') +
@@ -10563,6 +10988,8 @@ const App = (() => {
         );
       }
     }
+    // Esportazione riuscita: la checklist PDF non serve più (pesa) → eliminata
+    try { const _e = await call('checklist_elimina', client.json_path || ''); if (_e && _e.eliminata) { state.checklistPath = ''; state.ckOpen = false; toast('Checklist PDF eliminata dopo l\'esportazione', 'info', 3500); } } catch (e) {}
     await refreshHistory();
     const updated = state.history.find(c => c.json_path === client.json_path);
     if (updated) { state.currentClient = updated; renderChaptersList(updated); }
@@ -10597,10 +11024,10 @@ const App = (() => {
     init, showHome, showClient, showConfig, toggleTheme,
     pickJson, chiudiChangelog, openTechDrive, apriDrive, driveChiudi, driveApriBrowser, driveApriClienteBrowser, driveApriUrl, driveOrdine, driveSortMenu, driveRecenti, driveLettera, driveAggiorna, driveFiltro, driveScegli, driveIndietro, driveScarica, onDragOver, onDragLeave, onDrop, dismissImportSuccess,
     apriRas, apriRasCliente, rasScegli, rasApriRecente, rasChiudi, rasCampo, rasGenera, rasApriCartella,
-    onPickTipoDvr, toggleDvrType, onToggleCap2Semplificato, setClientSection, generaAllegati,
+    toggleChecklistSplit, ckZoom, strumentoApri, strumentoSalva, strumentoElimina, onPickTipoDvr, toggleDvrType, onToggleCap2Semplificato, setClientSection, generaAllegati,
     apriCartellaAllegati, apriCartellaAllegatiCliente, apriAllegato, apriAllegatoN, onToggleAllegato,
     esportaAllegatiPdf, chiudiAlg32Fullscreen, onAlg32Toggle, onAlg32Pos,
-    onPianoTecnico, onPianoEstintorePeso, generaPiano,
+    onPianoTecnico, onPianoEstintorePeso, generaPiano, pianoToggle, pianoOpz, pianoCampo, pianoExpand, pianoAuto,
     generaLettera, apriCartellaLettera, onLetteraToggle, onLetteraCampo, letteraAuto,
     letteraExpand, letteraExpandAll,
     onToggleTemplateCap, onToggleCapitoloEscluso, toggleShowExcluded,
@@ -10628,7 +11055,7 @@ const App = (() => {
     onCap3AddManual, onCap3AddLocale, onCap3RemoveLocale,
     // Cap4 editor
     onCap4Change, onCap4AttrChange, onCap4AttrInclude, onCap4Ispezione,
-    onCap4AttrFilter, onCap4AttrAdd, onCap4AttrRemove,
+    onCap4AttrFilter, onCap4AttrShowIncl, onCap4AttrAdd, onCap4AttrRemove,
     // Cap5 editor
     onCap5Toggle,
     // Cap1 turno picker
@@ -10643,7 +11070,7 @@ const App = (() => {
     onCap0Toggle,
     onCap0DataEmissione,
     onCap0SuperG,
-    openChecklist, closeChecklist, saveChecklist, toggleClientWarn, toggleChecklistWarn, gotoChecklistField,
+    openChecklist, closeChecklist, saveChecklist, toggleClientWarn, showClientWarn, toggleChecklistWarn, gotoChecklistField,
     onCap20PE, onCap20LF, onCap20Global, onCap20Strategia,
     onCap20DprSearch, onCap20DprSelect, onCap20DprBlur,
     toggleC20Area,
@@ -10660,7 +11087,7 @@ const App = (() => {
     // Cap14 editor
     pickSchedaValutazione, removeSchedaValutazione,
     onCap14SchedaToggle, onCap14Search,
-    onCap14ProdName, onCap14ProdRemove, onCap14ProdAdd,
+    onCap14ProdName, onCap14ProdRemove, onCap14ProdGroup, onCap14ProdAdd,
     onCap14ProdSchedaSearch, onCap14ProdSchedaPick, onCap14ProdUseSuggested,
     // Cap7 editor
     onC7SchedaToggle, onC6bModelloToggle, onCap6bField, onCap6bMis, cap6bToggleAdd, cap6bAggiungi, cap6bRimuovi, onCap7Field, onCap7Misura, onCap7Libero, saveCap7Schede,
@@ -10674,7 +11101,7 @@ const App = (() => {
     // Cap11 editor
     onC11Acc, onC11GruppoField, onC11Toggle, onC11Att, onC11AddAtt, onC11RemoveAtt, onC11Presc,
     onC11AddGruppo, onC11RemoveGruppo, onC11PrescrizioneGen,
-    backClient, grpOpenToggle, exportClientDocx, exportClientPdf, exportAllTogether, compileAllToFolder,
+    backClient, tornaIndietroDa, grpOpenToggle, exportClientDocx, exportClientPdf, exportAllTogether, compileAllToFolder,
     showReleaseNotes,
     toast, showLoading, hideLoading,
     // Aggiornamenti GitHub
