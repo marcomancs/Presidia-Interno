@@ -2835,7 +2835,7 @@ const App = (() => {
     if (!data) return;
     const COLS_CBG = [
       ['Uomini','uomini'],['Donne','donne'],['Minori','minori'],
-      ['Stranieri','stranieri'],['Tip.Contr.','contratti'],
+      ['Stranieri','stranieri'],['Stagionali','stagionali'],
     ];
 
     for (const fd of state.manualFields) {
@@ -3453,7 +3453,7 @@ const App = (() => {
   /* ── Checkbox group (gruppi omogenei) ───────────────────────────────── */
   // Feedback Sara 2026-11-02: nella §4.2 (presenza lavoratori per gruppo
   // omogeneo) lasciare SOLO Uomini/Donne da spuntare.
-  const CBG_COLS = [['Uomini', 'uomini'], ['Donne', 'donne']];
+  const CBG_COLS = [['Uomini', 'uomini'], ['Donne', 'donne'], ['Minori', 'minori'], ['Stranieri', 'stranieri'], ['Stagionali', 'stagionali']];
 
   function buildCheckboxGroup(id, preRows) {
     const COLS = CBG_COLS;
@@ -3510,7 +3510,7 @@ const App = (() => {
   }
 
   function onCbgChange(id) {
-    const COLS = CBG_COLS.map(c => c[1]);   // ['uomini','donne']
+    const COLS = CBG_COLS.map(c => c[1]);
     const body = document.getElementById(`cbg-body-${id}`);
     if (!body) return;
     state.formValues[id] = [...body.querySelectorAll('.cbg-row')].map(row => {
