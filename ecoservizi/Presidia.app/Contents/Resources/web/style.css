@@ -4554,3 +4554,48 @@ details.c6n-group[open] > summary .c6n-group-caret { transform: rotate(225deg) t
 .dvr-type-opts .p-seg { padding: 3px; border-radius: 11px; }
 .dvr-type-opts .p-seg__opt { min-height: 34px; min-width: 104px; padding: 0 16px; font-size: 13px; border-radius: 8px; }
 .dvr-type-bar--chip .dvr-chip, .dvr-type-opts { animation: none; }
+
+/* Cap0: righe separate da una linea, così si leggono meglio */
+.cap0-list .cap0-row { border-bottom: 1px solid var(--gray-300); }
+.cap0-list .cap0-row:last-child { border-bottom: 0; }
+.cap0-list .cap0-row:hover { background: var(--gray-50); }
+
+/* Cap4: ogni attrezzatura è una scheda separata, con angoli arrotondati */
+.cap4-cards { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; }
+.cap4-card { background: var(--white); border: 1px solid var(--gray-300); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 1px 2px rgba(var(--text-rgb), .04); }
+.cap4-card.off { opacity: .6; }
+.cap4-card__hd { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.cap4-card__ref { min-width: 26px; height: 26px; border-radius: 50%; background: var(--blue-100); color: var(--blue-800);
+  font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.cap4-card__nome { flex: 1; font-size: 14px; font-weight: 600; color: var(--gray-900); }
+.cap4-card .cap4-proc { display: flex; flex-direction: column; gap: 8px; padding: 12px 16px 14px;
+  background: var(--gray-50); border-top: 1px solid var(--gray-200); }
+.cap4-proc .cap14-prod-schedasearch { flex: none; height: 36px; min-height: 0; max-width: 420px; width: 100%; }
+.cap4-proc .cap14-sr { position: static; flex: none; max-width: 420px; width: 100%; box-shadow: none; max-height: 200px; }
+button.cap14-sr-item { display: block; width: 100%; text-align: left; border: 0; background: transparent; font: inherit; }
+
+/* Spunte: stesso blu del tasto «Prossimo capitolo» */
+.cap4-incl { display: inline-flex; cursor: pointer; }
+.cap4-incl input { position: absolute; opacity: 0; width: 0; height: 0; }
+.cap4-incl__box { width: 22px; height: 22px; border-radius: 7px; border: 2px solid var(--gray-300); background: var(--white);
+  display: inline-flex; align-items: center; justify-content: center; transition: background .15s, border-color .15s; }
+.cap4-incl input:checked + .cap4-incl__box { background: var(--blue-800); border-color: var(--blue-800); }
+.cap4-incl input:checked + .cap4-incl__box::after { content: ""; width: 5px; height: 10px; border: solid #fff; border-width: 0 2.4px 2.4px 0; transform: rotate(45deg) translate(-1px, -1px); }
+.cap4-incl input:focus-visible + .cap4-incl__box { box-shadow: 0 0 0 3px rgba(var(--blue-800-rgb), .25); }
+.cap4-proc .cap14-prod-use input { appearance: none; -webkit-appearance: none; width: 18px; height: 18px; border-radius: 6px;
+  border: 2px solid var(--gray-300); background: var(--white); position: relative; margin: 0; }
+.cap4-proc .cap14-prod-use input:checked { background: var(--blue-800); border-color: var(--blue-800); }
+.cap4-proc .cap14-prod-use input:checked::after { content: ""; position: absolute; left: 4.5px; top: 1px; width: 4px; height: 8px;
+  border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.cap4-proc .cap14-prod-use input:disabled { opacity: .5; }
+
+/* Capitolo con una sola sezione: cornice neutra, senza barra colorata né testata tinta */
+.sec.sec--solo { border-left: 1px solid var(--gray-200); }
+.sec.sec--solo > .sec__hd { background: var(--white); }
+.sec.sec--solo > .sec__hd .sec__ic { background: var(--gray-600); }
+/* Area omogenea (Cap20): è lei il blocco colorato, con barra laterale */
+.c20-area { border-left: 5px solid var(--blue-800); }
+/* Sotto-sezioni A–E dentro l'Area omogenea: staccate dalla barra dell'area (non si confondono) */
+.c20-area .c20-section.sec { margin: 0 16px 16px; border: 1px solid var(--gray-200); border-left: 4px solid var(--sec-c); border-radius: var(--radius-md); }
+.c20-area .c20-section.sec:first-of-type { margin-top: 4px; }

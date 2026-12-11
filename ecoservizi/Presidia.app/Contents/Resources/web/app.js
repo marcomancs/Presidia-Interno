@@ -1514,8 +1514,10 @@ const App = (() => {
     if (!res || res.error) { toast(res?.error || 'Errore generazione allegati', 'error'); return; }
     state.allegatiFolder = res.cartella || '';
     const nerr = (res.errori || []).length;
+    const nman = (res.mantenuti || []).length;
     toast(`Allegati generati: ${res.n_totali} file (${res.n_compilati} compilati)`
-          + (nerr ? ` · ${nerr} errori` : ''), nerr ? 'error' : 'success', 4000);
+          + (nman ? ` · ${nman} modificati a mano mantenuti` : '')
+          + (nerr ? ` · ${nerr} errori` : ''), nerr ? 'error' : 'success', nman ? 6000 : 4000);
   }
 
   async function esportaAllegatiPdf() {
@@ -2904,7 +2906,7 @@ const App = (() => {
       } else if (fd.type === 'procedure_picker') {
         // Ripristina la selezione salvata; le checkbox vengono ri-spuntate
         // quando il picker (asincrono) finisce di caricare.
-        if (Array.isArray(val)) state.formValues[fd.id] = val;
+        if (Array.isArray(val)) { state.formValues[fd.id] = val; _ripristinaProcedure(fd.id); }
 
       } else if (fd.type === 'cap20_editor') {
         // Ripristina la bozza salvata (gruppi per area compresi): senza questo
@@ -3009,7 +3011,10 @@ const App = (() => {
 
     Object.entries(sections).forEach(([secId, sec], sIdx) => {
       const secEl = document.createElement('div');
-      secEl.className = 'manual-section sec sec--' + _secStile(sec.title, sIdx).tone;
+      // Capitolo con UNA sola sezione: niente colore/bordo laterale (non c'è nulla da distinguere);
+      // il colore resta alle sotto-sezioni interne (es. Area omogenea del Cap20).
+      const _solo = Object.keys(sections).length === 1;
+      secEl.className = 'manual-section sec sec--' + (_solo ? 'neutro sec--solo' : _secStile(sec.title, sIdx).tone);
       secEl.id = `section-${secId.replace('.', '_')}`;
       secEl.style.animationDelay = `${sIdx * 50}ms`;
 
@@ -3263,6 +3268,7 @@ const App = (() => {
       wrap.style.gridColumn = '1 / -1';
       const cap4Data = (prefill[fd.id] || state.tablePrefill[fd.id] || {});
       wrap.innerHTML = buildCap4Editor(fd.id, cap4Data);
+      _loadCap4Procs(fd.id);
       setTimeout(() => initCap4Editor(fd.id, cap4Data), 0);
 
     } else if (fd.type === 'cap5_editor') {
@@ -3357,15 +3363,7 @@ const App = (() => {
         wrap.innerHTML = `<div class="field-label">${escHtml(fd.label)}</div>${html}`;
         initProcedurePicker(fd.id);
         // Ripristina le procedure selezionate (bozza salvata riaperta)
-        const saved = state.formValues[fd.id];
-        if (Array.isArray(saved) && saved.length) {
-          const grid = document.getElementById(`proc-grid-${fd.id}`);
-          saved.forEach(v => {
-            const sel = (window.CSS && CSS.escape) ? CSS.escape(v) : v.replace(/"/g, '\\"');
-            const cb = grid?.querySelector(`input[value="${sel}"]`);
-            if (cb) cb.checked = true;
-          });
-        }
+        _ripristinaProcedure(fd.id);
       });
 
     } else {
@@ -4679,6 +4677,16 @@ const App = (() => {
     if (!Array.isArray(state.formValues[fieldId])) state.formValues[fieldId] = [];
   }
 
+  // Ri-spunta le procedure salvate. Va chiamata sia a fine caricamento dell'elenco sia
+  // quando la bozza viene applicata: i due momenti possono arrivare in qualunque ordine.
+  function _ripristinaProcedure(fieldId) {
+    const saved = state.formValues[fieldId];
+    const grid = document.getElementById(`proc-grid-${fieldId}`);
+    if (!grid || !Array.isArray(saved)) return;
+    const sel = new Set(saved);
+    grid.querySelectorAll('input[type=checkbox]').forEach(cb => { cb.checked = sel.has(cb.value); });
+  }
+
   function onProcedureChange(fieldId) {
     const grid = document.getElementById(`proc-grid-${fieldId}`);
     if (!grid) return;
@@ -4698,42 +4706,95 @@ const App = (() => {
     return _cap4AttrList(fieldId).map((a, i) => {
       const incl = a.selezionata !== false;
       const nome = a.nome || '';
-      return `<tr data-cap4-row="${i}" data-nome="${escAttr(nome.toLowerCase())}">
-        <td style="text-align:center">
-          <input type="checkbox" class="cap4-attr-incl" ${incl ? 'checked' : ''}
-            title="Includi nel DVR"
-            onchange="App.onCap4AttrInclude('${fieldId}',${i},this.checked)"></td>
-        <td style="text-align:center;color:var(--gray-600);font-size:11px">${a.ref || (i + 1)}</td>
-        <td style="font-size:12px">${escHtml(nome)}</td>
-        <td style="text-align:center">
+      return `<div class="cap4-card${incl ? '' : ' off'}" data-cap4-row="${i}" data-nome="${escAttr(nome.toLowerCase())}">
+        <div class="cap4-card__hd">
+          <label class="cap4-incl" title="Includi nel DVR">
+            <input type="checkbox" class="cap4-attr-incl" ${incl ? 'checked' : ''}
+              onchange="App.onCap4AttrInclude('${fieldId}',${i},this.checked)">
+            <span class="cap4-incl__box"></span>
+          </label>
+          <span class="cap4-card__ref">${a.ref || (i + 1)}</span>
+          <span class="cap4-card__nome">${escHtml(nome)}</span>
           ${_rmH(`App.onCap4AttrRemove('${fieldId}',${i})`, 'Rimuovi')}
-        </td>
-      </tr>`;
+        </div>
+        <div class="cap4-proc" id="cap4-proc-${fieldId}-${i}" data-cap4-sub="${i}">${_cap4ProcInner(fieldId, i)}</div>
+      </div>`;
     }).join('');
+  }
+
+  // ── Scheda/procedura d'uso di ogni attrezzatura (stessa modalità del Cap14) ──
+  // Il suggerimento è la procedura del catalogo (cartella «Procedure utilizzo attrezzature»)
+  // col nome più simile. Si include con la spunta, oppure se ne cerca un'altra.
+  function _cap4ProcCat() {
+    return (state.cap4Procs || []).map((f, k) => ({ nome: f.replace(/\.docx$/i, '').trim(), file: f, k }));
+  }
+  function _cap4ProcInner(fieldId, i) {
+    const a = _cap4AttrList(fieldId)[i]; if (!a) return '';
+    const cat = _cap4ProcCat();
+    const m = cat.length ? _c14Match(a.nome || '', cat) : null;
+    const has = !!a.procedura;
+    const cur = has ? a.procedura.replace(/\.docx$/i, '') : (m ? m.nome : (state.cap4Procs ? 'nessuna procedura corrispondente' : '…'));
+    const dis = (!m && !has) ? ' disabled' : '';
+    return `<label class="cap14-prod-use" title="Allega al documento la procedura d'uso di questa attrezzatura">
+        <input type="checkbox" ${has ? 'checked' : ''}${dis} onchange="App.onCap4ProcUse('${fieldId}',${i},this.checked)">
+        <span class="cap14-prod-scheda-lbl">${ic('file_text', 12)} Scheda/procedura nel documento:</span>
+        <b class="cap14-prod-scheda-cur${has ? ' set' : ''}">${escHtml(cur)}</b></label>
+      <input class="cap14-prod-schedasearch field-input" placeholder="Cerca un'altra procedura…"
+        oninput="App.onCap4ProcSearch('${fieldId}',${i},this.value)">
+      <div class="cap14-sr" id="cap4-procsr-${fieldId}-${i}"></div>`;
+  }
+  function _cap4ProcRefresh(fieldId, i) {
+    const el = document.getElementById(`cap4-proc-${fieldId}-${i}`);
+    if (el) el.innerHTML = _cap4ProcInner(fieldId, i);
+    saveChapterDraft();
+  }
+  function onCap4ProcUse(fieldId, i, checked) {
+    const a = _cap4AttrList(fieldId)[i]; if (!a) return;
+    if (checked) {
+      const m = _c14Match(a.nome || '', _cap4ProcCat());
+      if (m) a.procedura = m.file;
+    } else a.procedura = '';
+    _cap4ProcRefresh(fieldId, i);
+  }
+  function onCap4ProcSearch(fieldId, i, q) {
+    const box = document.getElementById(`cap4-procsr-${fieldId}-${i}`); if (!box) return;
+    const t = _c14Tokens(q);
+    if (!t.length) { box.innerHTML = ''; return; }
+    const hits = _cap4ProcCat().filter(c => { const n = _c14Norm(c.nome); return t.every(x => n.includes(x)); }).slice(0, 8);
+    box.innerHTML = hits.length
+      ? hits.map(c => `<button type="button" class="cap14-sr-item" onclick="App.onCap4ProcPick('${fieldId}',${i},${c.k})">${escHtml(c.nome)}</button>`).join('')
+      : '<span class="cap14-empty">Nessuna procedura trovata.</span>';
+  }
+  function onCap4ProcPick(fieldId, i, k) {
+    const a = _cap4AttrList(fieldId)[i], f = (state.cap4Procs || [])[k];
+    if (!a || !f) return;
+    a.procedura = f; _cap4ProcRefresh(fieldId, i);
+  }
+  function onCap4ProcAllSuggested(fieldId) {
+    const cat = _cap4ProcCat(); let n = 0;
+    _cap4AttrList(fieldId).forEach(a => {
+      if (a.selezionata === false || a.procedura) return;
+      const m = _c14Match(a.nome || '', cat); if (m) { a.procedura = m.file; n++; }
+    });
+    saveChapterDraft(); _rerenderCap4Attr(fieldId);
+    toast(n ? `Procedure suggerite aggiunte: ${n}` : 'Nessuna nuova procedura da aggiungere', n ? 'success' : 'info', 2200);
+  }
+  async function _loadCap4Procs(fieldId) {
+    if (!state.cap4Procs) {
+      try { state.cap4Procs = await call('get_procedure_list_cap4') || []; } catch (e) { state.cap4Procs = []; }
+      _rerenderCap4Attr(fieldId);
+    }
   }
 
   function _cap4AttrSectionHtml(fieldId) {
     const arr = _cap4AttrList(fieldId);
     const table = arr.length === 0
       ? `<div class="cap2-no-data">Nessuna attrezzatura. Aggiungine una qui sotto.</div>`
-      : `<div style="overflow-x:auto" class="cap4-attr-tablewrap" hidden>
-          <table class="risk-matrix">
-            <thead><tr>
-              <th style="width:60px">Includi</th>
-              <th style="width:56px">Rif.</th>
-              <th>Nome Attrezzatura / DPI</th>
-              <th style="width:44px"></th>
-            </tr></thead>
-            <tbody>${_cap4AttrRowsHtml(fieldId)}</tbody>
-          </table>
-        </div>`;
+      : `<div class="cap4-attr-tablewrap cap4-cards">${_cap4AttrRowsHtml(fieldId)}</div>`;
     return `
-      <div class="cap4-attr-bar cap4-attr-sticky">
-        <input type="text" class="field-input cap4-attr-search"
-               placeholder="Cerca un'attrezzatura per includerla o escluderla…"
-               oninput="App.onCap4AttrFilter('${fieldId}', this.value)">
-        <button type="button" class="p-btn p-btn--sm" id="cap4-attr-showincl-${fieldId}"
-                onclick="App.onCap4AttrShowIncl('${fieldId}')">Mostra le incluse</button>
+      <div class="cap4-attr-bar">
+        <button type="button" class="p-btn p-btn--sm" onclick="App.onCap4ProcAllSuggested('${fieldId}')"
+                title="Per ogni attrezzatura inclusa, allega la procedura suggerita">Allega tutte le procedure suggerite</button>
       </div>
       <p class="cap14-note" id="cap4-attr-sum-${fieldId}">${_cap4AttrSummary(fieldId)}</p>
       <div class="cap4-attr-bar">
@@ -4748,7 +4809,7 @@ const App = (() => {
   function _cap4AttrSummary(fieldId) {
     const arr = _cap4AttrList(fieldId);
     const n = arr.filter(a => a.selezionata !== false).length;
-    return `Nell'elenco: <b>${arr.length}</b> attrezzature · incluse nel DVR: <b>${n}</b>. Cerca per includerne o escluderne una, oppure aggiungine una nuova.`;
+    return `Nell'elenco: <b>${arr.length}</b> attrezzature · incluse nel DVR: <b>${n}</b>. Le attrezzature arrivano dal Cap. 2: togli la spunta per escluderne una, oppure aggiungine una nuova.`;
   }
 
   // Elenco mostrato solo su richiesta: con testo cercato → le corrispondenti; altrimenti, se attivo
@@ -4759,19 +4820,17 @@ const App = (() => {
     const needle = (wrap.dataset.q || '').trim().toLowerCase();
     const showIncl = wrap.dataset.incl === '1';
     let vis = 0;
-    wrap.querySelectorAll('tr[data-cap4-row]').forEach(tr => {
+    wrap.querySelectorAll('[data-cap4-row]').forEach(tr => {
       const nome = tr.getAttribute('data-nome') || '';
       const incl = tr.querySelector('.cap4-attr-incl')?.checked;
-      const ok = needle ? nome.includes(needle) : (showIncl && incl);
+      const ok = needle ? nome.includes(needle) : (!showIncl || incl);
       tr.style.display = ok ? '' : 'none';
       if (ok) vis++;
     });
-    const tw = wrap.querySelector('.cap4-attr-tablewrap');
-    if (tw) tw.hidden = vis === 0;
     const sum = document.getElementById(`cap4-attr-sum-${fieldId}`);
     if (sum) sum.innerHTML = _cap4AttrSummary(fieldId) + (needle && !vis ? ' <b>Nessuna attrezzatura trovata.</b>' : '');
     const bt = document.getElementById(`cap4-attr-showincl-${fieldId}`);
-    if (bt) bt.textContent = showIncl ? 'Nascondi l\'elenco' : 'Mostra le incluse';
+    if (bt) bt.textContent = showIncl ? 'Mostra tutte' : 'Mostra solo le incluse';
   }
 
   function onCap4AttrFilter(fieldId, q) {
@@ -4836,7 +4895,7 @@ const App = (() => {
       </div>`;
 
     return `
-      ${_secOpen('green', 'tool', 'Attrezzature utilizzate in azienda', 'Cerca, includi o escludi le attrezzature del DVR')}
+      ${_secOpen('green', 'tool', 'Attrezzature utilizzate in azienda', 'Includi o escludi le attrezzature e scegli la procedura di ciascuna')}
         <div id="cap4-attr-wrap-${fieldId}">${_cap4AttrSectionHtml(fieldId)}</div>
       ${_secClose()}
       ${_secOpen('blue', 'check', 'Scelte impianti', 'Lavori sotto tensione e manutenzione termica')}
@@ -4910,6 +4969,7 @@ const App = (() => {
     const arr = state.formValues[fieldId].attrezzature;
     if (!arr[idx]) arr[idx] = { ref: idx + 1, nome: '', ce: 'Sì', ante_ce: 'No' };
     arr[idx].selezionata = !!checked;
+    document.querySelector(`#cap4-attr-wrap-${fieldId} [data-cap4-row="${idx}"]`)?.classList.toggle('off', !checked);
     saveChapterDraft();
     const _sm = document.getElementById(`cap4-attr-sum-${fieldId}`);
     if (_sm) _cap4AttrApply(fieldId);
@@ -5758,7 +5818,7 @@ const App = (() => {
         : '';
       const btns = `${_segHtml([{ label: 'Sì', pressed: !!(on), onclick: `App.onCap0Toggle('${fieldId}','${m.id}',true)` }, { label: 'No', pressed: !!(!on), onclick: `App.onCap0Toggle('${fieldId}','${m.id}',false)` }], { sm: true })}`;
       return `<div class="cap0-row" id="cap0-row-${fieldId}-${m.id}"
-                style="display:flex;align-items:center;gap:10px;padding:6px 10px;border-bottom:1px solid var(--border)">
+                style="display:flex;align-items:center;gap:10px;padding:9px 10px">
         <span class="cap0-cap-id" style="min-width:52px;font-weight:600;color:var(--gray-600)">Cap. ${m.id}</span>
         <span class="cap0-cap-title" style="flex:1;font-size:13px">${escHtml(m.titolo)} ${badge}</span>
         ${btns}
@@ -11067,6 +11127,7 @@ const App = (() => {
     // Cap4 editor
     onCap4Change, onCap4AttrChange, onCap4AttrInclude, onCap4Ispezione,
     onCap4AttrFilter, onCap4AttrShowIncl, onCap4AttrAdd, onCap4AttrRemove,
+    onCap4ProcUse, onCap4ProcSearch, onCap4ProcPick, onCap4ProcAllSuggested,
     // Cap5 editor
     onCap5Toggle,
     // Cap1 turno picker
