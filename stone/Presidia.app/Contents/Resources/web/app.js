@@ -30,6 +30,9 @@ const App = (() => {
     flask:        `<path d="M9 3h6"/><path d="M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2.2h12.4a1.5 1.5 0 0 0 1.3-2.2L14 9V3"/><path d="M7.5 15h9"/>`,
     layers:       `<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>`,
     plus:         `<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>`,
+    trash:        `<polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/>`,
+    copy:         `<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`,
+    pencil:       `<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>`,
     download:     `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>`,
   };
 
@@ -331,6 +334,7 @@ const App = (() => {
   const _VIEW_DEPTH = { home: 0, config: 0, ras: 1, client: 1, form: 2 };
 
   function showView(name, opts = {}) {
+    document.getElementById('warn-float')?.remove();
     const prevDepth = _VIEW_DEPTH[state.view] ?? 0;
     const nextDepth = _VIEW_DEPTH[name] ?? 0;
     const goingDeeper = nextDepth > prevDepth;
@@ -766,7 +770,12 @@ const App = (() => {
   }
   function driveFiltro(v) { driveSt.filtro = v || ''; _renderDriveLista(); }
   function driveOrdine(v) { driveSt.ordine = v; _renderDrive(); }
-  function driveRecenti(g) { driveSt.recenti = driveSt.recenti === g ? 0 : g; _renderDrive(); }
+  function driveRecenti(g) {
+    driveSt.recenti = driveSt.recenti === g ? 0 : g;
+    if (driveSt.recenti) driveSt.ordine = 'new';          // negli «ultimi N giorni» prima i più recenti
+    _renderDrive();
+    if (driveSt.recenti) _driveCarica(false);             // rilegge le date recenti da Drive
+  }
   function driveSortMenu(ev) {
     if (ev) ev.stopPropagation();
     const el = document.getElementById('drv-sort2'); if (!el) return;
@@ -871,8 +880,6 @@ const App = (() => {
       new: (a, b) => (b.ultimo || '').localeCompare(a.ultimo || '') || a.nome.localeCompare(b.nome, 'it'),
       old: (a, b) => (!a.ultimo - !b.ultimo) || (a.ultimo || '').localeCompare(b.ultimo || '') || a.nome.localeCompare(b.nome, 'it'),
       az: (a, b) => a.nome.localeCompare(b.nome, 'it'), za: (a, b) => b.nome.localeCompare(a.nome, 'it'),
-      new: (a, b) => (b.ultimo || '').localeCompare(a.ultimo || '') || a.nome.localeCompare(b.nome, 'it'),
-      old: (a, b) => (a.ultimo || '').localeCompare(b.ultimo || '') || a.nome.localeCompare(b.nome, 'it'),
     }[driveSt.ordine];
     v = v.slice().sort(cmp);
     if (!v.length) { l.innerHTML = `<div class="drv-empty">${(driveSt.clienti || []).length ? 'Nessun cliente trovato con questi filtri.' : (driveSt.tipo === 'RAS' ? 'Nessun cliente con cartella «… RAS» su Drive (per ora). Rinomina la cartella del condominio aggiungendo RAS alla fine, poi premi Aggiorna.' : 'Nessun cliente trovato.')}</div>`; return; }
@@ -2408,6 +2415,7 @@ const App = (() => {
   }
 
   async function startChapter(chapterId, savedFormData = null, direction = 'forward', forceEdit = false) {
+    document.getElementById('warn-float')?.remove();
     state.freshImport = false;
     _resetPreviewState();
     if (!state.currentClient?.json_path) {
@@ -2560,7 +2568,20 @@ const App = (() => {
             && savedFormData[fd.id] && typeof savedFormData[fd.id] === 'object'
             && !(fd.id === 'cap10_editor' && savedFormData[fd.id].versione !== 2)
             && !(fd.id === 'cap11_editor' && savedFormData[fd.id].versione !== 2)) {
+          const _pf = state.tablePrefill[fd.id];
           state.tablePrefill[fd.id] = savedFormData[fd.id];
+          if (fd.id === 'cap5_editor' && !savedFormData[fd.id].seg_sez && _pf && _pf.seg_sez) {
+            state.tablePrefill[fd.id] = { ...savedFormData[fd.id], seg_sez: JSON.parse(JSON.stringify(_pf.seg_sez)) };
+          }
+          // Cap4: bozza salvata prima della sezione Impianti → valori dal JSON + vecchie scelte
+          if (fd.id === 'cap4_editor' && !savedFormData[fd.id].impianti_sez && _pf && _pf.impianti_sez) {
+            const sv = savedFormData[fd.id], im = JSON.parse(JSON.stringify(_pf.impianti_sez));
+            if (typeof sv.lavori_tensione === 'boolean') im.elettrico.lavori_tensione = sv.lavori_tensione ? 'Sì' : 'No';
+            if (typeof sv.manutenzione_affidata === 'boolean') im.termico.manutenzione_affidata = sv.manutenzione_affidata ? 'Sì' : 'No';
+            const isp = sv.aeraulico_ispezioni || {};
+            ['resp_visiva', 'esec_visiva', 'resp_tecnica', 'esec_tecnica'].forEach(k => { if (isp[k]) im.aeraulico[k] = isp[k]; });
+            state.tablePrefill[fd.id] = { ...sv, impianti_sez: im };
+          }
         }
       }
     }
@@ -2779,6 +2800,7 @@ const App = (() => {
   }
 
   function editChapter(chapterId) {
+    document.getElementById('warn-float')?.remove();
     // forceEdit: apre sempre l'editor, anche per i capitoli auto-completati dal JSON.
     // La bozza si rilegge dalla history (null): niente copie in memoria possibilmente vecchie.
     startChapter(chapterId, null, 'forward', true);
@@ -3277,6 +3299,7 @@ const App = (() => {
       const cap5Data = (prefill[fd.id] || state.tablePrefill[fd.id] || {});
       initCap5Editor(fd.id, cap5Data);
       wrap.innerHTML = buildCap5Editor(fd.id, cap5Data);
+      _loadCap5Catalog(fd.id);
 
     } else if (fd.type === 'cap8_editor') {
       wrap.style.gridColumn = '1 / -1';
@@ -4878,6 +4901,147 @@ const App = (() => {
     _rerenderCap4Attr(fieldId);
   }
 
+
+  /* ── Cap4 · sezione IMPIANTI (elettrico / termico / aeraulico) ─────────────
+     Valori preselezionati dal JSON di Presidia App (chiavi nuove, con ripiego sulle
+     vecchie): ogni riga Sì/No è «Sì» se il JSON la indica, altrimenti «No», e il
+     tecnico può cambiarla. «È soggetto» = almeno una riga «Sì». Alimenta il Word
+     §4.1.2–§4.2 (elettrico), §5 (termico), §6 (aeraulico). */
+  const CAP4_RIGHE = {
+    progetto_el: [['sup_200','Superficie superiore a 200 mq'],['pot_6kw','Potenza impegnata superiore a 6 kW (dopo il 27/03/2008)'],
+      ['uso_medico','Locale adibito ad uso medico (diversi da Gruppo 0)'],['norm_cei','Luogo con specifica norma CEI'],
+      ['rischio_incendio','Luogo a maggior rischio in caso di incendio']],
+    terra: [['uso_medico','Locale adibito ad uso medico (diversi da Gruppo 0)'],['rischio_incendio','Luogo a maggior rischio in caso di incendio'],
+      ['cantiere_temp','Cantiere edile temporaneo o mobile'],['esplosione','Luogo soggetto a rischio di esplosione']],
+    atmos: [['vol_200','Volumetria superiore a 200 metri cubi'],['esplosione','Struttura con rischio di esplosione'],
+      ['guasto','Struttura in cui un guasto di un impianto interno può provocare un immediato pericolo']],
+    progetto_term: [['gas_50kw','Potenza termica impianto gas superiore a 50 kW'],['clim_46kw','Impianto di climatizzazione superiore a 40000 frigorie/ora'],
+      ['camini_ramif','Presenza di camini ramificati']],
+    tipologia: [['ordinario','Impianto ordinario'],['umidif_suppl','Impianto con umidificazione supplementare'],
+      ['clima_elevata','Impianto sito in area con clima a umidità elevata'],['fonti_esterne','Presenza di fonti di inquinamento esterne significative']],
+    interventi: [['uta','Unità di trattamento dell\'aria (UTA)'],['condotte','Condotte'],['terminali','Terminali di mandata'],
+      ['torri','Torri'],['microbiologico','Monitoraggio microbiologico dell\'impianto']],
+  };
+
+  function _cap4Imp(fieldId) {
+    const fv = state.formValues[fieldId] || (state.formValues[fieldId] = {});
+    return fv.impianti_sez || (fv.impianti_sez = { elettrico: {}, termico: {}, aeraulico: {} });
+  }
+  function _cap4ImpGet(fieldId, path) {
+    return path.split('.').reduce((o, k) => (o == null ? o : o[k]), _cap4Imp(fieldId));
+  }
+  function _cap4SoggettoTxt(fieldId, path, si, no) {
+    const o = _cap4ImpGet(fieldId, path) || {};
+    return Object.values(o).some(v => v === 'Sì') ? si : no;
+  }
+  function _cap4ImpSiNo(fieldId, path) {
+    const v = _cap4ImpGet(fieldId, path) === 'Sì';
+    const f = (val) => `App.onCap4Imp('${fieldId}','${path}','${val}',this)`;
+    return _segHtml([{ label: 'Sì', pressed: v, onclick: f('Sì') }, { label: 'No', pressed: !v, onclick: f('No') }], { sm: true, label: path });
+  }
+  function _cap4ImpScelta(fieldId, path, a, b, valA, valB) {
+    const v = _cap4ImpGet(fieldId, path);
+    const f = (val) => `App.onCap4Imp('${fieldId}','${path}','${val}',this)`;
+    return _segHtml([{ label: a, pressed: v === valA, onclick: f(valA) }, { label: b, pressed: v !== valA, onclick: f(valB) }], { sm: true, label: path });
+  }
+  function _cap4ImpRighe(fieldId, base, chiave) {
+    return CAP4_RIGHE[chiave].map(([cod, et]) => `
+      <div class="p-row"><div class="p-row__text">${escHtml(et)}</div>
+        <div class="p-row__control">${_cap4ImpSiNo(fieldId, base + '.' + cod)}</div></div>`).join('');
+  }
+  function _cap4ImpTesto(fieldId, path, label, ph) {
+    return `<div class="cap4-isp-row"><label class="cap4-isp-lbl">${label}</label>
+      <input class="field-input" type="text" value="${escAttr(_cap4ImpGet(fieldId, path) || '')}" placeholder="${escAttr(ph || '')}"
+        onchange="App.onCap4Imp('${fieldId}','${path}',this.value)"></div>`;
+  }
+  function _cap4Esito(id, txt) {
+    return `<div class="p-row"><div class="p-row__text"><b>Esito</b>
+      <span class="p-row__note">«Soggetto» se almeno una riga è «Sì»</span></div>
+      <div class="p-row__control"><b id="${id}">${txt}</b></div></div>`;
+  }
+  function _cap4ImpiantiHtml(fieldId) {
+    const F = fieldId;
+    const titolo = (t) => `<div class="cap4-isp-title" style="margin:14px 0 4px">${t}</div>`;
+    const el = `
+      ${_secOpen('blue', 'check', 'Impianto elettrico', 'Dichiarazione, progetto, messa a terra, scariche atmosferiche')}
+        <div class="p-row"><div class="p-row__text">Impianto elettrico<span class="p-row__note">Se «Non è presente» il capitolo non riporta la parte sull'impianto elettrico</span></div>
+          <div class="p-row__control">${_cap4ImpScelta(F, 'elettrico.presente', 'È presente', 'Non è presente', 'Sì', 'No')}</div></div>
+        ${titolo('Dichiarazione di conformità')}
+        <div class="p-row"><div class="p-row__text">Dichiarazione di conformità</div>
+          <div class="p-row__control">${_cap4ImpScelta(F, 'elettrico.dichiarazione', 'Disponibile', 'Non disponibile', 'Disponibile', 'Non disponibile')}</div></div>
+        ${titolo('Progetto dell\'impianto')}
+        ${_cap4ImpRighe(F, 'elettrico.progetto', 'progetto_el')}
+        ${_cap4Esito('cap4-esito-prog-el-' + F, _cap4SoggettoTxt(F, 'elettrico.progetto', 'È SOGGETTO', 'NON È SOGGETTO'))}
+        ${titolo('Impianto di messa a terra')}
+        ${_cap4ImpRighe(F, 'elettrico.terra', 'terra')}
+        ${_cap4ImpTesto(F, 'elettrico.terra_periodicita', 'Periodicità', 'es. 2 anni')}
+        ${_cap4ImpTesto(F, 'elettrico.terra_data', 'Data ultima verifica o di realizzazione', 'gg/mm/aaaa')}
+        ${_cap4ImpTesto(F, 'elettrico.terra_scadenza', 'Prossima scadenza', 'gg/mm/aaaa')}
+        ${titolo('Protezione dalle scariche atmosferiche')}
+        ${_cap4ImpRighe(F, 'elettrico.atmos', 'atmos')}
+        ${_cap4Esito('cap4-esito-atm-' + F, _cap4SoggettoTxt(F, 'elettrico.atmos', 'È SOGGETTO', 'NON È SOGGETTO'))}
+        ${titolo('Impianti LPS')}
+        <div class="p-row"><div class="p-row__text">Impianti di protezione dalle scariche atmosferiche</div>
+          <div class="p-row__control">${_cap4ImpScelta(F, 'elettrico.lps', 'Sono installati', 'Non sono installati', 'Sì', 'No')}</div></div>
+        ${titolo('Lavori sotto tensione')}
+        <div class="p-row"><div class="p-row__text">Lavori sotto tensione</div>
+          <div class="p-row__control">${_cap4ImpScelta(F, 'elettrico.lavori_tensione', 'Sono eseguiti', 'Non sono eseguiti', 'Sì', 'No')}</div></div>
+      ${_secClose()}`;
+    const te = `
+      ${_secOpen('amber', 'tool', 'Impianto termico', 'Presenza, dichiarazione, progetto, manutenzione')}
+        ${titolo('Impianto termico')}
+        <div class="p-row"><div class="p-row__text">Impianto termico</div>
+          <div class="p-row__control">${_cap4ImpScelta(F, 'termico.presente', 'È presente', 'Non è presente', 'Sì', 'No')}</div></div>
+        ${titolo('Dichiarazione di conformità')}
+        <div class="p-row"><div class="p-row__text">Dichiarazione di conformità</div>
+          <div class="p-row__control">${_cap4ImpScelta(F, 'termico.dichiarazione', 'Disponibile', 'Non disponibile', 'Disponibile', 'Non disponibile')}</div></div>
+        ${titolo('Progetto dell\'impianto')}
+        ${_cap4ImpRighe(F, 'termico.progetto', 'progetto_term')}
+        ${_cap4Esito('cap4-esito-prog-te-' + F, _cap4SoggettoTxt(F, 'termico.progetto', 'È SOGGETTO', 'NON È SOGGETTO'))}
+        ${titolo('Manutenzione programmata')}
+        <div class="p-row"><div class="p-row__text">Manutenzioni</div>
+          <div class="p-row__control">${_cap4ImpScelta(F, 'termico.manutenzione_affidata', 'Affidate a ditta', 'Non affidate', 'Sì', 'No')}</div></div>
+      ${_secClose()}`;
+    const ae = `
+      ${_secOpen('amber', 'layers', 'Impianto aeraulico', 'Presenza, ispezioni e interventi programmati')}
+        ${titolo('Impianto aeraulico')}
+        <div class="p-row"><div class="p-row__text">Impianto aeraulico</div>
+          <div class="p-row__control">${_cap4ImpScelta(F, 'aeraulico.presente', 'Sono presenti', 'Non sono presenti', 'Sì', 'No')}</div></div>
+        ${titolo('Ispezione visiva')}
+        ${_cap4ImpTesto(F, 'aeraulico.resp_visiva', 'Responsabile della pianificazione', 'Nominativo…')}
+        ${_cap4ImpTesto(F, 'aeraulico.esec_visiva', 'Esecutore', 'Nominativo…')}
+        ${titolo('Tipologia dell\'impianto')}
+        ${_cap4ImpRighe(F, 'aeraulico.tipologia', 'tipologia')}
+        ${titolo('Ispezione tecnica')}
+        ${_cap4ImpTesto(F, 'aeraulico.resp_tecnica', 'Responsabile della pianificazione', 'Nominativo…')}
+        ${_cap4ImpTesto(F, 'aeraulico.esec_tecnica', 'Esecutore', 'Nominativo…')}
+        ${titolo('Interventi programmati')}
+        ${CAP4_RIGHE.interventi.slice(0, 4).map(([c, et]) => `
+          <div class="p-row"><div class="p-row__text">${escHtml(et)}</div>
+            <div class="p-row__control">${_cap4ImpSiNo(F, 'aeraulico.interventi.' + c)}</div></div>`).join('')}
+        <div class="p-row"><div class="p-row__text">${escHtml(CAP4_RIGHE.interventi[4][1])}</div>
+          <div class="p-row__control">${_cap4ImpSiNo(F, 'aeraulico.microbiologico')}</div></div>
+      ${_secClose()}`;
+    return el + te + ae;
+  }
+
+  function onCap4Imp(fieldId, path, value, btn) {
+    const imp = _cap4Imp(fieldId);
+    const ks = path.split('.');
+    let o = imp;
+    for (let i = 0; i < ks.length - 1; i++) { o = (o[ks[i]] && typeof o[ks[i]] === 'object') ? o[ks[i]] : (o[ks[i]] = {}); }
+    o[ks[ks.length - 1]] = value;
+    if (btn) {
+      const grp = btn.closest('.p-seg');
+      if (grp) grp.querySelectorAll('.p-seg__opt').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    }
+    const set = (id, txt) => { const e = document.getElementById(id + fieldId); if (e) e.textContent = txt; };
+    set('cap4-esito-prog-el-', _cap4SoggettoTxt(fieldId, 'elettrico.progetto', 'È SOGGETTO', 'NON È SOGGETTO'));
+    set('cap4-esito-atm-', _cap4SoggettoTxt(fieldId, 'elettrico.atmos', 'È SOGGETTO', 'NON È SOGGETTO'));
+    set('cap4-esito-prog-te-', _cap4SoggettoTxt(fieldId, 'termico.progetto', 'È SOGGETTO', 'NON È SOGGETTO'));
+    saveChapterDraft();
+  }
+
   function buildCap4Editor(fieldId, data) {
     // Inizializza lo stato PRIMA di costruire, così la sezione attrezzature (con
     // ricerca/aggiungi/rimuovi) legge e rigenera sempre da state.formValues.
@@ -4898,45 +5062,7 @@ const App = (() => {
       ${_secOpen('green', 'tool', 'Attrezzature utilizzate in azienda', 'Includi o escludi le attrezzature e scegli la procedura di ciascuna')}
         <div id="cap4-attr-wrap-${fieldId}">${_cap4AttrSectionHtml(fieldId)}</div>
       ${_secClose()}
-      ${_secOpen('blue', 'check', 'Scelte impianti', 'Lavori sotto tensione e manutenzione termica')}
-        <div style="display:flex;flex-direction:column;gap:12px;padding:4px 0">
-          <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer">
-            <input type="checkbox" class="cap4-option-cb"
-              id="cap4-lavori-tensione-${fieldId}"
-              ${lavoriTensione ? 'checked' : ''}
-              onchange="App.onCap4Change('${fieldId}','lavori_tensione',this.checked)">
-            <span>Lavori sotto tensione: <strong>SONO ESEGUITI</strong>
-              <span style="font-size:11px;color:var(--gray-500);display:block">
-                (deselezionato = NON SONO ESEGUITI)</span>
-            </span>
-          </label>
-          <label style="display:flex;align-items:center;gap:10px;font-size:13px;cursor:pointer">
-            <input type="checkbox" class="cap4-option-cb"
-              id="cap4-manutenzione-${fieldId}"
-              ${manutenzioneAffidata ? 'checked' : ''}
-              onchange="App.onCap4Change('${fieldId}','manutenzione_affidata',this.checked)">
-            <span>Manutenzione termica: <strong>affidata a ditta specializzata</strong>
-              <span style="font-size:11px;color:var(--gray-500);display:block">
-                (deselezionato = non affidata)</span>
-            </span>
-          </label>
-        </div>
-      ${_secClose()}
-      ${_secOpen('amber', 'layers', 'Impianto aeraulico', 'Ispezioni programmate')}
-        <p class="cap14-note">Chi pianifica ed esegue le ispezioni dell'impianto aeraulico (§6.1 visiva e §6.2 tecnica). Se compilati, l'impianto è considerato presente.</p>
-        <div class="cap4-isp-grid">
-          <div class="cap4-isp-block">
-            <div class="cap4-isp-title">Ispezione visiva (§6.1)</div>
-            ${ispRow('resp_visiva','Responsabile della pianificazione')}
-            ${ispRow('esec_visiva','Esecutore')}
-          </div>
-          <div class="cap4-isp-block">
-            <div class="cap4-isp-title">Ispezione tecnica (§6.2)</div>
-            ${ispRow('resp_tecnica','Responsabile della pianificazione')}
-            ${ispRow('esec_tecnica','Esecutore')}
-          </div>
-        </div>
-      ${_secClose()}`;
+      ${_cap4ImpiantiHtml(fieldId)}`;
   }
 
   function initCap4Editor(fieldId, data) {
@@ -4954,6 +5080,7 @@ const App = (() => {
           resp_tecnica: aer.resp_ispezione_tecnica || '',
           esec_tecnica: aer.esecut_ispezione_tecnica || '',
         },
+        impianti_sez: JSON.parse(JSON.stringify((data && data.impianti_sez) || { elettrico: {}, termico: {}, aeraulico: {} })),
       };
     }
   }
@@ -4994,46 +5121,136 @@ const App = (() => {
     saveChapterDraft();
   }
 
-  /* ── Cap5 editor (pre-compilato: regole segnaletica) ──────────────────── */
-  const CAP5_ROWS = [
-    ['applicazione_in_azienda', 'Segnaletica applicata in azienda',
-      'La segnaletica di sicurezza si applica in azienda (§2).'],
-    ['impianto_termico', 'Impianto termico presente',
-      'Se sì → spunta la segnaletica delle TUBAZIONI (§2.2.1).'],
-    ['serbatoio', 'Serbatoio presente',
-      'Se sì → spunta la segnaletica dei CONTENITORI (§2.2.1).'],
-    ['categoria_ce', 'Categoria C o E',
-      'Se sì → spunta i segnali LUMINOSI e ACUSTICI (§2.2.2).'],
-    ['gestuali', 'Comunicazione gestuale / verbale',
-      'Se sì → attiva la sezione comunicazione verbale e gestuale (§2.2.3).'],
+  /* ── Cap5 editor (tutto modificabile, valori preselezionati dal JSON) ─── */
+  const CAP5_CATS = [
+    ['divieto', 'Segnaletica di divieto'], ['avvertimento', 'Segnaletica di avvertimento'],
+    ['prescrizione', 'Segnaletica di prescrizione'], ['salvataggio_soccorso', 'Segnaletica di salvataggio e soccorso'],
+    ['informazione', 'Segnaletica di informazione'], ['antincendio', 'Segnaletica antincendio'],
+    ['vie_circolazione', 'Segnaletica vie di circolazione'],
+  ];
+  const CAP5_OPZ = ['Presente e completa', 'Migliorabile', 'Non necessaria'];
+  // [chiave stato, titolo, [[campo, etichetta]…]]
+  const CAP5_ALTRI = [
+    ['contenitori', 'Contenitori', [['attivo', 'Segnaletica necessaria in azienda'], ['presente', 'Segnaletica presente e completa'], ['conforme', 'Conforme all’allegato XXVI']]],
+    ['tubazioni', 'Tubazioni', [['attivo', 'Segnaletica necessaria in azienda'], ['presente', 'Segnaletica presente e completa'], ['conforme', 'Conforme all’allegato XXVI']]],
+    ['luminosi', 'Segnali luminosi', [['attivo', 'Segnali necessari in azienda'], ['presente', 'Presenti e completi'], ['conforme', 'Conformi all’allegato XXIX']]],
+    ['acustici', 'Segnali acustici', [['attivo', 'Segnali necessari in azienda'], ['presente', 'Presenti e completi'], ['conforme', 'Conformi all’allegato XXX']]],
+    ['verbale', 'Comunicazione verbale', [['attivo', 'Necessaria in azienda'], ['conforme', 'Conforme all’allegato XXXI'], ['formazione', 'Lavoratori formati all’uso']]],
+    ['gestuali', 'Comunicazione con segnali gestuali', [['attivo', 'Necessaria in azienda'], ['conforme', 'Conforme all’allegato XXXII'], ['formazione', 'Lavoratori formati all’uso']]],
   ];
 
+  function _cap5SezVuota() {
+    const o = { categorie: {}, cartelli_sel: null, cartelli_extra: [], gestuali_attivita: '', fonti_contenitori: '', fonti_luminosi: '' };
+    CAP5_CATS.forEach(([k]) => { o.categorie[k] = 'Non necessaria'; });
+    CAP5_ALTRI.forEach(([k, , campi]) => { o[k] = {}; campi.forEach(([c]) => { o[k][c] = false; }); });
+    return o;
+  }
   function initCap5Editor(fieldId, data) {
     const d = data || {};
+    const sez = d.seg_sez ? JSON.parse(JSON.stringify(d.seg_sez)) : _cap5SezVuota();
     state.formValues[fieldId] = {
       applicazione_in_azienda: d.applicazione_in_azienda !== false,
       impianto_termico: !!d.impianto_termico,
       serbatoio: !!d.serbatoio,
       categoria_ce: !!d.categoria_ce,
       gestuali: !!d.gestuali,
+      seg_sez: sez,
     };
+  }
+  function _cap5Sez(fieldId) {
+    const fv = state.formValues[fieldId] || (state.formValues[fieldId] = {});
+    return fv.seg_sez || (fv.seg_sez = _cap5SezVuota());
+  }
+  function _cap5SiNo(fieldId, nome, campo) {
+    const v = !!((_cap5Sez(fieldId)[nome] || {})[campo]);
+    const f = (val) => `App.onCap5Sez('${fieldId}','${nome}.${campo}',${val},this)`;
+    return _segHtml([{ label: 'Sì', pressed: v, onclick: f(true) }, { label: 'No', pressed: !v, onclick: f(false) }], { sm: true, label: nome + ' ' + campo });
+  }
+
+  function _cap5CartelliHtml(fieldId) {
+    const sez = _cap5Sez(fieldId);
+    const cat = state.cap5Catalog;
+    if (!cat) return '<div class="cap2-no-data">Caricamento del catalogo cartelli…</div>';
+    if (!cat.length) return '<div class="cap2-no-data">Catalogo cartelli non disponibile.</div>';
+    const tutti = sez.cartelli_sel === null || sez.cartelli_sel === undefined;
+    const sel = new Set(sez.cartelli_sel || []);
+    const extra = sez.cartelli_extra || [];
+    const opts = cat.map(c => `<option value="${c.key}">${escHtml(c.label)}</option>`).join('');
+    return cat.map(c => {
+      const ex = extra.map((e, i) => [e, i]).filter(([e]) => e.categoria === c.key);
+      const grid = c.cartelli.map(s => `
+        <label class="cap5-cart${(tutti || sel.has(s.id)) ? ' is-on' : ''}" title="${escAttr(s.testo || '')}">
+          <input type="checkbox" ${(tutti || sel.has(s.id)) ? 'checked' : ''} onchange="App.onCap5Cartello('${fieldId}','${s.id}',this)">
+          ${s.img ? `<img src="${s.img}" alt="">` : ''}${s.testo ? `<span>${escHtml(s.testo)}</span>` : ''}
+        </label>`).join('');
+      const exh = ex.map(([e, i]) => `
+        <label class="cap5-cart cap5-cart--extra${e.incluso !== false ? ' is-on' : ''}">
+          <input type="checkbox" ${e.incluso !== false ? 'checked' : ''} onchange="App.onCap5Extra('${fieldId}',${i},this)">
+          ${/^http/.test(e.img || '') ? `<img src="${escAttr(e.img)}" alt="">` : ''}<span>${escHtml(e.nome || e.id)}</span>
+          <em>indicato dal tecnico</em>
+        </label>`).join('');
+      return `${_secOpen('blue', 'shield', escHtml(c.label), 'Spunta i cartelli da inserire nel capitolo')}
+        <div class="cap5-cart-bar">
+          <button type="button" class="p-btn p-btn--sm" onclick="App.onCap5CartTutti('${fieldId}','${c.key}',true)">Seleziona tutti</button>
+          <button type="button" class="p-btn p-btn--sm" onclick="App.onCap5CartTutti('${fieldId}','${c.key}',false)">Nessuno</button>
+        </div>
+        <div class="cap5-cart-grid">${grid}${exh}</div>
+      ${_secClose()}`;
+    }).join('') + `
+      ${_secOpen('gray', 'plus', 'Aggiungi un altro cartello', 'Cartello non presente nel catalogo (compare con il solo nome)')}
+        <div class="cap4-isp-row"><select class="field-input" id="cap5-add-cat-${fieldId}">${opts}</select>
+          <input class="field-input" type="text" id="cap5-add-nome-${fieldId}" placeholder="Nome del cartello…">
+          <button type="button" class="p-btn p-btn--sm" onclick="App.onCap5Aggiungi('${fieldId}')">Aggiungi</button></div>
+      ${_secClose()}`;
+  }
+  async function _loadCap5Catalog(fieldId) {
+    if (state.cap5Catalog) return;
+    try {
+      const r = await call('get_cap5_catalog');
+      state.cap5Catalog = (r && r.ok) ? r.categorie : [];
+    } catch (e) { state.cap5Catalog = []; }
+    const el = document.getElementById('cap5-cart-' + fieldId);
+    if (el) el.innerHTML = _cap5CartelliHtml(fieldId);
   }
 
   function buildCap5Editor(fieldId, data) {
-    const ed = state.formValues[fieldId] || data || {};
-    const rows = CAP5_ROWS.map(([key, label, hint]) => {
-      const v = ed[key] !== undefined ? !!ed[key] : (key === 'applicazione_in_azienda');
-      return `<div class="cap5-row">
-        <div class="cap5-row-txt">
-          <div class="cap5-row-lbl">${escHtml(label)}</div>
-          <div class="cap5-row-hint">${escHtml(hint)}</div>
-        </div>
-        <div class="cap5-sino">${_segSiNo(!!v, `App.onCap5Toggle('${fieldId}','${key}',true)`, `App.onCap5Toggle('${fieldId}','${key}',false)`, { label })}</div>
-      </div>`;
+    if (!state.formValues[fieldId]) initCap5Editor(fieldId, data);
+    const ed = state.formValues[fieldId];
+    const sez = _cap5Sez(fieldId);
+    const applic = ed.applicazione_in_azienda !== false;
+    const catRows = CAP5_CATS.map(([k, lbl]) => `
+      <div class="p-row"><div class="p-row__text">${escHtml(lbl)}</div>
+        <div class="p-row__control">${_segHtml(CAP5_OPZ.map(o => ({ label: o, pressed: sez.categorie[k] === o,
+          onclick: `App.onCap5Sez('${fieldId}','categorie.${k}','${o}',this)` })), { sm: true, label: lbl })}</div></div>`).join('');
+    const _fonte = (chiave, lbl) => `<div class="cap4-isp-row"><label class="cap4-isp-lbl">${lbl}</label>
+      <input class="field-input" type="text" value="${escAttr(sez[chiave] || '')}"
+        onchange="App.onCap5Sez('${fieldId}','${chiave}',this.value)"></div>`;
+    const fonteHtml = {
+      tubazioni: _fonte('fonti_contenitori', 'In relazione alle seguenti fonti di rischio (contenitori e tubazioni)'),
+      acustici: _fonte('fonti_luminosi', 'In relazione alle seguenti fonti di rischio (segnali luminosi e acustici)'),
+      gestuali: _fonte('gestuali_attivita', 'In relazione alle seguenti attività (segnali gestuali e comunicazione verbale)'),
+    };
+    const TONI5 = { contenitori: ['chim', 'tool'], tubazioni: ['attr', 'tool'], luminosi: ['segn', 'info'],
+                    acustici: ['rischi', 'info'], verbale: ['misure', 'users'], gestuali: ['gruppi', 'users'] };
+    const altri = CAP5_ALTRI.map(([nome, titolo, campi]) => {
+      const [tono, icona] = TONI5[nome] || ['neutro', 'info'];
+      return `<section class="sec sec--${tono}" style="margin:12px 0 0">
+        <header class="sec__hd"><span class="sec__ic">${ic(icona, 16)}</span><span class="sec__tt"><b>${titolo}</b></span></header>
+        <div class="sec__bd">${campi.map(([c, l]) => `<div class="p-row"><div class="p-row__text">${l}</div>
+          <div class="p-row__control">${_cap5SiNo(fieldId, nome, c)}</div></div>`).join('')}${fonteHtml[nome] || ''}</div>
+      </section>`;
     }).join('');
     return `<div class="cap5-editor" id="cap5-editor-${fieldId}">
-      ${_alertH('info', '', `Editor pre-compilato dai dati del cliente. Verifica le voci qui sotto e genera: tutte le altre spunte del capitolo (7 categorie di segnaletica e le risposte di conformità) sono impostate automaticamente su <b>“Presente e completa”</b>.`)}
-      ${_sec('green', 'shield', 'Segnaletica prevista', 'Rispondi Sì o No: le voci attive aggiungono le relative sezioni del capitolo', rows)}
+      ${_alertH('info', '', 'Tutti i valori sono quelli del sopralluogo (Presidia App) e si possono modificare. Quello che scegli qui finisce nel capitolo.')}
+      ${_secOpen('green', 'shield', 'Applicazione in azienda', 'La segnaletica di sicurezza si applica in azienda')}
+        <div class="p-row"><div class="p-row__text">Segnaletica applicata in azienda</div>
+          <div class="p-row__control">${_segSiNo(applic, `App.onCap5Toggle('${fieldId}','applicazione_in_azienda',true)`, `App.onCap5Toggle('${fieldId}','applicazione_in_azienda',false)`, { sm: true, label: 'applicazione' })}</div></div>
+      ${_secClose()}
+      ${_secOpen('green', 'check', 'Verifica segnaletica', 'Stato della segnaletica per ogni categoria')}${catRows}${_secClose()}
+      ${_secOpen('amber', 'info', 'Altri segnali', 'Contenitori e tubazioni, segnali luminosi e acustici, comunicazione verbale e gestuale')}${altri}
+      ${_secClose()}
+      <div class="cap4-isp-title" style="margin:18px 0 4px">Cartelli da inserire</div>
+      <div id="cap5-cart-${fieldId}">${_cap5CartelliHtml(fieldId)}</div>
     </div>`;
   }
 
@@ -5043,6 +5260,54 @@ const App = (() => {
     state.formValues[fieldId] = ed;
     const outer = document.querySelector(`[data-field-id="${fieldId}"]`);
     if (outer) outer.innerHTML = buildCap5Editor(fieldId, ed);
+    _loadCap5Catalog(fieldId);
+    saveChapterDraft();
+  }
+  function onCap5Sez(fieldId, path, value, btn) {
+    const sez = _cap5Sez(fieldId);
+    const ks = path.split('.');
+    let o = sez;
+    for (let i = 0; i < ks.length - 1; i++) { o = (o[ks[i]] && typeof o[ks[i]] === 'object') ? o[ks[i]] : (o[ks[i]] = {}); }
+    o[ks[ks.length - 1]] = value;
+    if (btn) {
+      const grp = btn.closest('.p-seg');
+      if (grp) grp.querySelectorAll('.p-seg__opt').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    }
+    saveChapterDraft();
+  }
+  function _cap5TuttiId() { return (state.cap5Catalog || []).flatMap(c => c.cartelli.map(s => s.id)); }
+  function onCap5Cartello(fieldId, id, cb) {
+    const sez = _cap5Sez(fieldId);
+    const set = new Set(sez.cartelli_sel == null ? _cap5TuttiId() : sez.cartelli_sel);
+    if (cb.checked) set.add(id); else set.delete(id);
+    sez.cartelli_sel = [...set];
+    const lab = cb.closest('.cap5-cart'); if (lab) lab.classList.toggle('is-on', cb.checked);
+    saveChapterDraft();
+  }
+  function onCap5CartTutti(fieldId, key, on) {
+    const sez = _cap5Sez(fieldId);
+    const set = new Set(sez.cartelli_sel == null ? _cap5TuttiId() : sez.cartelli_sel);
+    const c = (state.cap5Catalog || []).find(x => x.key === key);
+    if (c) c.cartelli.forEach(s => { if (on) set.add(s.id); else set.delete(s.id); });
+    sez.cartelli_sel = [...set];
+    const el = document.getElementById('cap5-cart-' + fieldId);
+    if (el) el.innerHTML = _cap5CartelliHtml(fieldId);
+    saveChapterDraft();
+  }
+  function onCap5Extra(fieldId, i, cb) {
+    const e = (_cap5Sez(fieldId).cartelli_extra || [])[i];
+    if (e) e.incluso = cb.checked;
+    const lab = cb.closest('.cap5-cart'); if (lab) lab.classList.toggle('is-on', cb.checked);
+    saveChapterDraft();
+  }
+  function onCap5Aggiungi(fieldId) {
+    const nome = (document.getElementById('cap5-add-nome-' + fieldId) || {}).value || '';
+    const cat = (document.getElementById('cap5-add-cat-' + fieldId) || {}).value || 'altra';
+    if (!nome.trim()) return;
+    const sez = _cap5Sez(fieldId);
+    (sez.cartelli_extra = sez.cartelli_extra || []).push({ id: '', categoria: cat, nome: nome.trim(), img: '', incluso: true });
+    const el = document.getElementById('cap5-cart-' + fieldId);
+    if (el) el.innerHTML = _cap5CartelliHtml(fieldId);
     saveChapterDraft();
   }
 
@@ -5907,6 +6172,7 @@ const App = (() => {
     (d.aree || []).forEach((area, aIdx) => {
       html += _buildCap20Area(fieldId, aIdx, area, d.aree.length);
     });
+    html += _addBlockH(`App.onCap20AddArea('${fieldId}')`, 'Aggiungi area omogenea');
 
     // ── Global sections ────────────────────────────────────────────────
     html += _buildCap20Global(fieldId, d);
@@ -5990,9 +6256,272 @@ const App = (() => {
           </div>
         </div>
       </div>
-      ${_c20StrategiaSection(fieldId, d)}
     </div>`;
   }
+
+  // ── Cap20 Strategia antincendio (Punto 4 DM 3/9/2021): catalogo voci (id = chiavi del JSON Presidia App) ──
+  const C20_STRAT_CAT = [
+ {
+  "id": "compartimentazione",
+  "t": "Compartimentazione",
+  "r": "Punto 4.1 Allegato I DM 3 settembre 2021",
+  "v": [
+   [
+    "comp_verso_altre",
+    "Compartimentazione verso altre attività"
+   ],
+   [
+    "comp_interna",
+    "Compartimentazione all’interno del luogo di lavoro"
+   ]
+  ]
+ },
+ {
+  "id": "esodo",
+  "t": "Esodo",
+  "r": "Punto 4.2 Allegato I DM 3 settembre 2021",
+  "v": [
+   [
+    "esodo_superfici",
+    "Tutte le superfici di calpestio delle vie d’esodo non sono sdrucciolevoli, non presentano avvallamenti o sporgenze pericolose e sono in condizioni tali da rendere sicuro il movimento ed il transito degli occupanti"
+   ],
+   [
+    "esodo_aperture",
+    "Le aperture di smaltimento dell’incendio o di evacuazione di fumo e calore non sono sottostanti o adiacenti alle vie di esodo esterne"
+   ],
+   [
+    "esodo_porte",
+    "Le porte installate lungo le vie d’esodo sono facilmente identificabili ed apribili da parte di tutti gli occupanti"
+   ],
+   [
+    "esodo_segnaletica",
+    "Il sistema d’esodo è facilmente riconosciuto ed impiegato dagli occupanti grazie ad apposita segnaletica di sicurezza"
+   ],
+   [
+    "esodo_illuminazione",
+    "Lungo le vie d’esodo è stato installato un impianto di illuminazione di sicurezza"
+   ],
+   [
+    "esodo_porte_pubblico",
+    "Solo per attività aperte al pubblico: le porte ad apertura manuale lungo le vie d’esodo impiegate da > 25 occupanti si aprono nel senso dell’esodo e sono dotate di dispositivo di apertura UNI EN 1125 o equivalente"
+   ],
+   [
+    "affollamento_07",
+    "Affollamento massimo occupanti (< 0,7 persone/m² di superficie lorda)",
+    1
+   ],
+   [
+    "vie_esodo_ok",
+    "Numero delle vie di esodo indipendenti / presenza eventuale corridoio cieco ammissibile (≥ 2 / 1 (vie di esodo))",
+    1
+   ],
+   [
+    "corridoio_30m",
+    "Se presente corridoio cieco: lunghezza ≤ 30 m"
+   ],
+   [
+    "corridoio_45m",
+    "Corridoio cieco: lunghezza ≤ 45 m se presente IRAI e altezza dei locali serviti dal corridoio ≥ 5 m"
+   ],
+   [
+    "percorsi_60m",
+    "Percorsi d’esodo da qualsiasi punto: lunghezza ≤ 60 m"
+   ],
+   [
+    "altezza_2m",
+    "Altezza vie di esodo ≥ 2 m"
+   ],
+   [
+    "larghezza_ok",
+    "Larghezza vie di esodo / presenza eventuale varchi: ≥ 90 cm / ≥ 80 cm; ≥ 70 cm per affollamenti ≤ 10; ≥ 60 cm per locali con presenza occasionale"
+   ]
+  ]
+ },
+ {
+  "id": "gestione",
+  "t": "Gestione della sicurezza antincendio",
+  "r": "Punto 4.3 Allegato I DM 3 settembre 2021",
+  "v": [
+   [
+    "gest_deposito",
+    "Corretto deposito ed impiego dei materiali combustibili, di sostanze e miscele pericolose"
+   ],
+   [
+    "gest_ventilazione",
+    "Ventilazione degli ambienti ove siano presenti sostanze infiammabili, mantenimento della disponibilità di vie d’esodo sgombre e sicuramente fruibili"
+   ],
+   [
+    "gest_innesco",
+    "Riduzione delle sorgenti di innesco (limitazioni nell’uso di fiamme libere senza le opportune precauzioni, rispetto del divieto di fumo ove previsto, divieto di impiego di apparecchiature e attrezzature di lavoro malfunzionanti o impropriamente impiegate)"
+   ],
+   [
+    "gest_divieti",
+    "Verifica dell’osservanza dei divieti, delle limitazioni e delle condizioni normali di esercizio che scaturiscono dalla valutazione del rischio d’incendio"
+   ],
+   [
+    "gest_efficienza",
+    "Mantenimento in efficienza di impianti, attrezzature e altri sistemi di sicurezza antincendio (estintori ed eventuali porte resistenti al fuoco, IRAI, impianti automatici di inibizione controllo o estinzione dell’incendio)"
+   ],
+   [
+    "gest_misure",
+    "Attuazione delle misure di gestione della sicurezza antincendio in esercizio e in emergenza"
+   ],
+   [
+    "gest_segnaletica",
+    "Apposizione di segnaletica di sicurezza (divieti, avvertimenti, evacuazione)"
+   ],
+   [
+    "gest_lavori_caldo",
+    "Gestione dei lavori di manutenzione, valutazione dei relativi rischi aggiuntivi e di interferenza, con particolare riguardo a lavorazioni pericolose ai fini dell’incendio (lavori a caldo)"
+   ]
+  ]
+ },
+ {
+  "id": "controllo",
+  "t": "Controllo dell'incendio",
+  "r": "Punto 4.4 Allegato I DM 3 settembre 2021",
+  "v": [
+   [
+    "est_13a",
+    "Presenti estintori di capacità estinguente minima (≥ 13A da 6 kg o 6 litri)"
+   ],
+   [
+    "est_89b",
+    "Nel caso di presenza di liquidi infiammabili o solidi liquefattibili (cera, paraffina, materiale plastico liquefacibile): capacità estinguente minima (≥ 89B (oltre a capacità estinguente di classe A))"
+   ],
+   [
+    "est_cdf",
+    "Installazione estintori per altri fuochi o rischi specifici (C, D, F)"
+   ],
+   [
+    "estintori_abc",
+    "Estintori installati: estintori polvere ABC",
+    1
+   ],
+   [
+    "estintori_co2",
+    "Estintori installati: estintori anidride carbonica",
+    1
+   ],
+   [
+    "estintori_idrici",
+    "Estintori installati: estintori idrici",
+    1
+   ],
+   [
+    "estintori_schiuma",
+    "Estintori installati: estintori schiuma",
+    1
+   ],
+   [
+    "estintori_schiuma_f",
+    "Estintori installati: estintori schiuma classe F",
+    1
+   ],
+   [
+    "estintori_carrellati",
+    "Estintori installati: estintori carrellati",
+    1
+   ],
+   [
+    "est_dist_30m",
+    "Distanza di raggiungimento massima estintore (≤ 30 m)"
+   ],
+   [
+    "est_posizione",
+    "Gli estintori sono collocati in posizione facilmente visibile e raggiungibile, lungo i percorsi d’esodo in prossimità delle uscite, e in prossimità di eventuali ambiti a rischio specifico (depositi, archivi)"
+   ],
+   [
+    "est_idrici",
+    "Nei luoghi di lavoro al chiuso, nei confronti dei principi di incendio di classe A o classe B, sono utilizzati estintori idrici"
+   ],
+   [
+    "est_non_cond",
+    "In prossimità degli impianti o apparecchiature elettriche in tensione, sono installati estintori con agente estinguente privo di conducibilità elettrica (polvere, anidride carbonica)"
+   ],
+   [
+    "idranti_sprinkler",
+    "Prevista l’installazione di una rete idranti o sprinkler in esito alla valutazione dei rischi di incendio"
+   ],
+   [
+    "est_manutenzione",
+    "Manutenzione estintori attiva"
+   ]
+  ]
+ },
+ {
+  "id": "rivelazione",
+  "t": "Rivelazione ed allarme",
+  "r": "Punto 4.5 Allegato I DM 3 settembre 2021",
+  "v": [
+   [
+    "allarme_segnali",
+    "Prevista che l’allarme venga trasmesso tramite segnali convenzionali codificati nelle procedure di emergenza (a voce, suono di campana, accensione di segnali luminosi)"
+   ],
+   [
+    "allarme_sicurezza",
+    "Prevista la messa in sicurezza degli impianti tecnologici (arresto di impianti di produzione, chiusura delle valvole di adduzione di gas o liquidi combustibili, distacco dell’alimentazione elettrica)"
+   ],
+   [
+    "irai",
+    "Prevista l’installazione di un impianto di rivelazione allarme incendi (IRAI) almeno su spazi comuni, vie di esodo e aree con beni da proteggere"
+   ]
+  ]
+ },
+ {
+  "id": "fumi",
+  "t": "Controllo di fumi e calore",
+  "r": "Punto 4.6 Allegato I DM 3 settembre 2021",
+  "v": [
+   [
+    "fumi_aperture",
+    "Prevista la possibilità di smaltire fumi e calore in caso d’incendio attraverso la presenza di aperture che possono coincidere con gli infissi (finestre, lucernari, porte)"
+   ],
+   [
+    "fumi_piano",
+    "Presente un piano di emergenza che stabilisce le modalità di apertura in caso di incendio delle aperture di smaltimento di fumo e calore"
+   ]
+  ]
+ },
+ {
+  "id": "operativita",
+  "t": "Operatività antincendio",
+  "r": "Punto 4.7 Allegato I DM 3 settembre 2021",
+  "v": [
+   [
+    "op_accessi",
+    "Distanza massima dagli accessi dell’attività da parte dei mezzi di soccorso (< 50 m)"
+   ],
+   [
+    "op_accessi_protetti",
+    "Previsti accessi protetti da parte dei mezzi di soccorso a tutti i piani dell’attività e disponibilità di agenti estinguenti per i soccorritori"
+   ]
+  ]
+ },
+ {
+  "id": "impianti",
+  "t": "Sicurezza degli impianti tecnologici e di servizio",
+  "r": "Punto 4.8 Allegato I DM 3 settembre 2021",
+  "v": [
+   [
+    "imp_el_conf",
+    "Impianto elettrico: documentazione di conformità presente"
+   ],
+   [
+    "imp_ter_conf",
+    "Impianto termico: documentazione di conformità presente"
+   ],
+   [
+    "imp_clim_conf",
+    "Impianto di climatizzazione: documentazione di conformità presente"
+   ],
+   [
+    "imp_disattivabili",
+    "Gli impianti tecnologici e di servizio sono disattivabili, o gestibili, a seguito di incendio"
+   ]
+  ]
+ }
+];
 
   // ── Cap20 §4 Strategia antincendio: domande caricate dal template ────────
   function _c20StrategiaSection(fieldId, d) {
@@ -6083,7 +6612,7 @@ const App = (() => {
     const sel = _c20GruppiSelezionati(area);
     const pos = sel.indexOf(nome);
     if (pos >= 0) sel.splice(pos, 1); else sel.push(nome);
-    area.gruppi_omogenei = sel.join('; ');
+    area.gruppi_omogenei = sel.join(', ');
     // Rebuild della sola riga chip (l'accordion resta aperto)
     const box = document.getElementById(`c20-gruppi-${fieldId}-${aIdx}`);
     if (box) {
@@ -6099,6 +6628,12 @@ const App = (() => {
     let html = `<div class="c20-area" id="c20-area-${fieldId}-${aIdx}">
       <div class="c20-area-hdr" onclick="App.toggleC20Area('${fieldId}',${aIdx})">
         <span>AREA OMOGENEA N° ${n}${desc}</span>
+        <span class="c20-area-acts">
+          <button type="button" class="c20-area-act" title="Duplica quest'area" aria-label="Duplica area omogenea ${n}"
+            onclick="event.stopPropagation();App.onCap20DupArea('${fieldId}',${aIdx})">${ic('copy', 15)}</button>
+          <button type="button" class="c20-area-act c20-area-act--del" title="Elimina quest'area" aria-label="Elimina area omogenea ${n}"
+            onclick="event.stopPropagation();App.onCap20DelArea('${fieldId}',${aIdx})">${ic('trash', 15)}</button>
+        </span>
         <span class="c20-toggle-icon">${ic(aIdx === 0 ? 'chevron_up' : 'chevron_down', 13)}</span>
       </div>
       <div class="c20-area-body${aIdx === 0 ? ' open' : ''}">
@@ -6106,6 +6641,11 @@ const App = (() => {
 
     // Basic info
     html += `
+      <div class="c20-field-row">
+        <label class="c20-field-lbl">Nome area</label>
+        <input class="c20-input" value="${escAttr(area.nome||'')}" placeholder="es. Unità operativa"
+          oninput="App.onCap20Field('${fieldId}',${aIdx},'nome',this.value)">
+      </div>
       <div class="c20-field-row">
         <label class="c20-field-lbl">Locale</label>
         <input class="c20-input" value="${escAttr(area.locale||'')}"
@@ -6344,8 +6884,124 @@ const App = (() => {
       </div>
     </div>`;
 
+    html += _c20StrategiaAreaHtml(fieldId, aIdx, livello, n);
     html += `</div></div></div>`;
     return html;
+  }
+
+  // Strategia antincendio SPECIFICA DELL'AREA: si apre solo se il rischio è BASSO (struttura da definire: per ora spazio bianco).
+  // Se il rischio è NON BASSO l'area si chiude qui e la gestione dell'emergenza è unica, in fondo al capitolo.
+  function _c20StrategiaAreaHtml(fieldId, aIdx, livello, n) {
+    const basso = livello === 'Basso';
+    return `<div id="c20-strat-${fieldId}-${aIdx}" class="c20-strat-area">${basso
+      ? `${_c20Open(`Strategia antincendio dell'area ${n}`)}
+          ${_c20StratBody(fieldId, aIdx)}
+        </div>`
+      : `<div class="c20-strat-chiusa">${ic('check', 13)} Rischio non basso: per quest’area non si apre la strategia antincendio. Si passa alla gestione dell’emergenza, unica per tutte le aree, in fondo al capitolo.</div>`}</div>`;
+  }
+
+  function _c20SV(area, id, crea) {
+    if (!Array.isArray(area.strategia_voci)) { if (!crea) return null; area.strategia_voci = []; }
+    let v = area.strategia_voci.find(x => x && x.id === id);
+    if (!v && crea) {
+      let lab = '';
+      for (const b of C20_STRAT_CAT) for (const r of b.v) if (r[0] === id) lab = r[1];
+      v = { id, voce: lab, valore: null, numero: null, adeguamento_necessario: null, descrizione_intervento: '' };
+      area.strategia_voci.push(v);
+    }
+    return v;
+  }
+  function _c20StratConta(area) {
+    return (area.strategia_voci || []).filter(v => v && (v.valore === true || v.adeguamento_necessario === true)).length;
+  }
+  function _c20StratBody(fieldId, aIdx) {
+    const area = state.formValues[fieldId].aree[aIdx];
+    const tot = C20_STRAT_CAT.reduce((n, b) => n + b.v.length, 0);
+    const blocchi = C20_STRAT_CAT.map((b, bi) => {
+      const righe = b.v.map(r => {
+        const id = r[0], lab = r[1], conNum = r.length > 2;
+        const v = _c20SV(area, id, false) || {};
+        const on = v.valore === true || v.adeguamento_necessario === true;
+        const a = `'${fieldId}',${aIdx},'${id}'`;
+        return `<div class="c20-sv" data-id="${id}">
+          <div class="c20-sv__txt">${escHtml(lab)}</div>
+          <div class="c20-sv__ctl">
+            ${conNum ? `<label class="c20-sv__num"><span>n.</span><input type="number" min="0" value="${escAttr(v.numero ?? '')}" aria-label="Numero: ${escAttr(lab)}"
+              oninput="App.onCap20StratField(${a},'numero',this.value)"></label>` : ''}
+            <button type="button" role="checkbox" class="c20-adeg${on ? ' on' : ''}" aria-checked="${on}" aria-label="${escAttr(lab)}"
+              onclick="App.onCap20StratAdeg(${a},this)">Adeguamento necessario</button>
+          </div>
+        </div>`;
+      }).join('');
+      return `<div class="c20-sv-blk"><div class="c20-sv-blk__hd"><b>${escHtml(b.t)}</b><span>${escHtml(b.r)}</span></div>${righe}</div>`;
+    }).join('');
+    return `<div class="c20-sv-wrap">
+      <div class="c20-sv-sum">${ic('info', 14)} <span>${tot} punti. Spunta i punti indicati dal tecnico: nel Word compare una X, se non è spuntato resta vuoto. Tutto è modificabile e sovrascrive il JSON.</span>
+        <b class="c20-sv-cnt" id="c20-svcnt-${fieldId}-${aIdx}">${_c20StratConta(area)} da adeguare</b></div>
+      ${blocchi}
+    </div>`;
+  }
+  function onCap20StratField(fieldId, aIdx, id, key, val) {
+    const area = state.formValues[fieldId].aree[aIdx];
+    const v = _c20SV(area, id, true);
+    if (key === 'numero') v.numero = (val === '' ? null : Number(val));
+    else v[key] = val;
+    if (key === 'valore') {
+      const row = document.querySelector(`#c20-strat-${fieldId}-${aIdx} .c20-sv[data-id="${id}"] .p-seg`);
+      _segSet(row, val === true ? 0 : val === false ? 1 : 2);
+    }
+    saveChapterDraft();
+  }
+  function onCap20StratAdeg(fieldId, aIdx, id, btn) {
+    const area = state.formValues[fieldId].aree[aIdx];
+    const v = _c20SV(area, id, true);
+    const on = !(v.valore === true || v.adeguamento_necessario === true);
+    v.valore = on; v.adeguamento_necessario = on;
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-checked', on);
+        const c = document.getElementById(`c20-svcnt-${fieldId}-${aIdx}`);
+    if (c) c.textContent = `${_c20StratConta(area)} da adeguare`;
+    saveChapterDraft();
+  }
+
+  function _cap20AreaVuota(numero) {
+    return {
+      numero, nome: '', locale: '', descrizione: '', gruppi_omogenei: '', cpi: false,
+      dpr_rientra: 'non_rientra', dpr_attivita: '',
+      a_mat: [false,false,false,false,false,false,false,false,''],
+      a_sost: [false,false,false,false,false,false,false,false,false,false,false,''],
+      a_sorg: [false,false,false,false,false,false,false,false,''],
+      b: [false,false,false,false,false,false], num_lavoratori: 0, num_altri: 0,
+      c_tip: [false,false,false,false,false,false], d: [false,false],
+      e1: [false,false,false,false,false,false], e2: [false,false,false,false,false,false,false,false,false],
+      e3: [false,false,false,false,false], e4: [false,false,false], e5: [false,false],
+      classificazione: { c1:false,c2:false,c3:false,c4:false,c5:false,c6:false,c7:false,
+        v1:false,v2:false,v3:false,v4:false,v5:false,v6:false,v7:false, livello: 'Basso' },
+    };
+  }
+  function _cap20Rinumera(d) { (d.aree || []).forEach((a, i) => { a.numero = i + 1; }); }
+  function onCap20AddArea(fieldId) {
+    const d = state.formValues[fieldId]; if (!d) return;
+    d.aree = d.aree || [];
+    d.aree.push(_cap20AreaVuota(d.aree.length + 1));
+    state.c20Compact = false;
+    saveChapterDraft(); _updateCap20(fieldId);
+    setTimeout(() => document.getElementById(`c20-area-${fieldId}-${d.aree.length - 1}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+  }
+  function onCap20DupArea(fieldId, aIdx) {
+    const d = state.formValues[fieldId]; if (!d || !d.aree[aIdx]) return;
+    const c = JSON.parse(JSON.stringify(d.aree[aIdx]));
+    c.nome = c.nome ? c.nome + ' (copia)' : '';
+    d.aree.splice(aIdx + 1, 0, c);
+    _cap20Rinumera(d); saveChapterDraft(); _updateCap20(fieldId);
+  }
+  function onCap20DelArea(fieldId, aIdx) {
+    const d = state.formValues[fieldId]; if (!d || !d.aree[aIdx]) return;
+    if (d.aree.length <= 1) { toast('Deve restare almeno un\'area omogenea', 'error'); return; }
+    const a = d.aree[aIdx];
+    if (!window.confirm(`Eliminare l'area omogenea n° ${a.numero || aIdx + 1}${a.nome ? ' — ' + a.nome : ''}?`)) return;
+    d.aree.splice(aIdx, 1);
+    _cap20Rinumera(d); saveChapterDraft(); _updateCap20(fieldId);
   }
 
   function toggleC20Area(fieldId, aIdx) {
@@ -6370,7 +7026,7 @@ const App = (() => {
     const idon = d.idoneita_tecnica || 'non_necessaria';
 
     let html = `<div class="c20-global">
-      <div class="c20-area-title">Gestione dell'Emergenza</div>
+      <div class="c20-area-title c20-global-title">${ic('shield', 16)} <span>Gestione dell'emergenza — unica per tutte le aree</span></div>
 
       ${_c20Open(`Necessità piano di emergenza e prove di evacuazione`)}
         <table class="c20-table">
@@ -6384,18 +7040,27 @@ const App = (() => {
         <div class="c20-pe-result">
           Piano di emergenza e prove di evacuazione:
           <strong>${necessario ? 'NECESSARI' : 'Non necessari'}</strong>
+          <span class="c20-pe-ovr">${_segHtml([
+            { label: 'Necessari', pressed: necessario, onclick: `App.onCap20PEOvr('${fieldId}',true)` },
+            { label: 'Non necessari', pressed: !necessario, onclick: `App.onCap20PEOvr('${fieldId}',false)` }], { sm: true, label: 'Esito piano di emergenza (modificabile)' })}</span>
         </div>
       </div>
 
       ${_c20Open(`Livello di rischio ai fini della formazione antincendio`)}
-        <div class="c20-lf-row">${_segHtml([1,2,3].map(l => ({ label: `Livello ${l}`, pressed: lf === String(l), onclick: `App.onCap20LF('${fieldId}',${l})` })), { label: 'Livello di rischio ai fini della formazione' })}</div>
         <div class="c20-lf-groups">
-          ${[1,2,3].map(l=>`
-          <div class="c20-field-row">
-            <label class="c20-field-lbl">Gruppi LIVELLO ${l}:</label>
-            <input class="c20-input" value="${escAttr(d['gruppi_livello_'+l]||'')}"
-              oninput="App.onCap20Global('${fieldId}','gruppi_livello_${l}',this.value)">
-          </div>`).join('')}
+          ${[1,2,3].map(l => {
+            const on = (d.livelli_formazione || [String(lf)]).map(String).includes(String(l));
+            return `<div class="p-row">
+              <div class="p-row__text">Livello ${l}<span class="p-row__note">Se più gruppi hanno lo stesso livello si stampa una riga sola; con livelli diversi, una riga per livello</span></div>
+              <div class="p-row__control">${_segHtml([
+                { label: 'Presente', pressed: on, onclick: `App.onCap20LF('${fieldId}',${l},true)` },
+                { label: 'No', pressed: !on, onclick: `App.onCap20LF('${fieldId}',${l},false)` }], { sm: true, label: 'Livello ' + l })}</div>
+            </div>
+            <div class="c20-field-row">
+              <label class="c20-field-lbl">Gruppi LIVELLO ${l}:</label>
+              <input class="c20-input" value="${escAttr(d['gruppi_livello_'+l]||'')}" placeholder="es. Autoriparatori, Addetti magazzino"
+                oninput="App.onCap20Global('${fieldId}','gruppi_livello_${l}',this.value)">
+            </div>`; }).join('')}
         </div>
       </div>
 
@@ -6412,7 +7077,6 @@ const App = (() => {
           ${_segHtml([{ label: 'Sì', pressed: !!(d.has_cantieri), onclick: `App.onCap20Global('${fieldId}','has_cantieri',true)` }, { label: 'No', pressed: !!(!d.has_cantieri), onclick: `App.onCap20Global('${fieldId}','has_cantieri',false)` }], { sm: true })}
         </div>
       </div>
-      ${_c20StrategiaSection(fieldId, d)}
     </div>`;
     return html;
   }
@@ -6444,6 +7108,7 @@ const App = (() => {
           : [defaultArea],
         piano_emergenza: {c1:false, c2:false, c3:false, necessario:false, ...(d.piano_emergenza||{})},
         livello_formazione: d.livello_formazione || '1',
+        livelli_formazione: (Array.isArray(d.livelli_formazione) && d.livelli_formazione.length) ? d.livelli_formazione.map(String) : [String(d.livello_formazione || '1')],
         gruppi_livello_1: d.gruppi_livello_1 || '',
         gruppi_livello_2: d.gruppi_livello_2 || '',
         gruppi_livello_3: d.gruppi_livello_3 || '',
@@ -6514,6 +7179,11 @@ const App = (() => {
     const btn = document.querySelector(`[onclick="App.onCap20Livello('${fieldId}',${aIdx},'Basso')"]`);
     const grp = btn ? btn.closest('.p-seg') : null;
     if (grp) _segSet(grp, livello === 'Basso' ? 0 : 1);
+    const box = document.getElementById(`c20-strat-${fieldId}-${aIdx}`);
+    if (box) {
+      const a = state.formValues[fieldId].aree[aIdx];
+      box.outerHTML = _c20StrategiaAreaHtml(fieldId, aIdx, livello, a.numero || (aIdx + 1));
+    }
   }
 
   function onCap20Livello(fieldId, aIdx, livello) {
@@ -6544,9 +7214,11 @@ const App = (() => {
 
   function _refreshCap20PE(fieldId) {
     const pe = state.formValues[fieldId].piano_emergenza;
-    pe.necessario = pe.c1 || pe.c2 || pe.c3;
+    if (!pe.manuale) pe.necessario = !!(pe.c1 || pe.c2 || pe.c3);
     const resultEl = document.querySelector('.c20-pe-result strong');
     if (resultEl) resultEl.textContent = pe.necessario ? 'Necessari' : 'Non necessari';
+    const ov = document.querySelector(`[onclick*="onCap20PEOvr('${fieldId}',true)"]`);
+    if (ov) _segSet(ov.closest('.p-seg'), pe.necessario ? 0 : 1);
     ['c1','c2','c3'].forEach(k => {
       const si = document.querySelector(`[onclick*="onCap20PE('${fieldId}','${k}',true)"]`);
       const no = document.querySelector(`[onclick*="onCap20PE('${fieldId}','${k}',false)"]`);
@@ -6556,14 +7228,31 @@ const App = (() => {
 
   function onCap20PE(fieldId, key, value) {
     state.formValues[fieldId].piano_emergenza[key] = value;
+    state.formValues[fieldId].piano_emergenza.manuale = false;   // cambiando un criterio torna il calcolo
     state.formValues[fieldId].piano_emergenza.necessario =
       ['c1','c2','c3'].some(k => state.formValues[fieldId].piano_emergenza[k]);
     _refreshCap20PE(fieldId);
+    saveChapterDraft();
+  }
+  function onCap20PEOvr(fieldId, necessario) {
+    const pe = state.formValues[fieldId].piano_emergenza;
+    pe.necessario = !!necessario; pe.manuale = true;
+    _refreshCap20PE(fieldId);
+    saveChapterDraft();
   }
 
-  function onCap20LF(fieldId, livello) {
-    state.formValues[fieldId].livello_formazione = String(livello);
-    _segSet(document.querySelector(`#c20-${fieldId} .c20-lf-row .p-seg`), Number(livello) - 1);
+  function onCap20LF(fieldId, livello, presente) {
+    const d = state.formValues[fieldId];
+    let lst = (Array.isArray(d.livelli_formazione) ? d.livelli_formazione : [String(d.livello_formazione || '1')]).map(String);
+    const l = String(livello);
+    lst = lst.filter(x => x !== l);
+    if (presente) lst.push(l);
+    if (!lst.length) lst = [l];                    // almeno un livello
+    lst = [...new Set(lst)].sort();
+    d.livelli_formazione = lst;
+    d.livello_formazione = lst[lst.length - 1];    // compatibilità: il più alto
+    saveChapterDraft();
+    _updateCap20(fieldId);
   }
 
   function onCap20Global(fieldId, key, value) {
@@ -7403,6 +8092,7 @@ const App = (() => {
         ${_cap6ManualeHtml(s)}
         ${s.origine === 'libera' ? `<button type="button" class="c6n-x" title="Elimina questa scheda S" onclick="App.cap6DelS(${i})">✕</button>` : ''}
       </div>
+      ${_cap6VuotiHtml(s)}
       ${_cap6DatiTecnicoHtml(s, 'S')}
       <div class="c6n-row2">
         <label class="c6n-f c6n-wide"><span>Descrizione attività</span>
@@ -7439,6 +8129,7 @@ const App = (() => {
         <span class="c6n-hdr-t">Trasporto in piano</span>
         ${_cap6ManualeHtml(s)}
       </div>
+      ${_cap6VuotiHtml(s)}
       ${_cap6DatiTecnicoHtml(s, 'T')}
       <div class="c6n-row2">
         <label class="c6n-f${_c6Miss(s, 'peso')}"><span>Peso dell'oggetto (kg)</span>
@@ -7845,6 +8536,17 @@ const App = (() => {
     </div>`;
   }
 
+  const C10_VUOTI = [['tempo_min', 'tempo di esposizione', '0 minuti: la misura non pesa sul livello'],
+                     ['laeq', 'LAeq', '0 dBA'], ['lceq', 'LCeq', '0 dBC'], ['lpeak', 'Lpeak', '0 dBC']];
+  function _c10VuotiTxt(m) {
+    return C10_VUOTI.filter(([k]) => m[k] === '' || m[k] === undefined || m[k] === null)
+      .map(([, et, uso]) => `Il campo ${et} è stato lasciato vuoto: conteggiato come ${uso}.`).join(' ');
+  }
+  function _c10VuotiRiga(fieldId, gi, mi, m) {
+    const t = _c10VuotiTxt(m);
+    return `<tr id="c10-vn-${fieldId}-${gi}-${mi}"${t ? '' : ' hidden'}><td></td><td colspan="6"><div class="vuoto-nota">${ic('alert', 13)} <span>${escHtml(t)}</span></div></td></tr>`;
+  }
+
   function _c10GruppoHtml(fieldId, gi, g) {
     const righe = (g.misure || []).map((m, mi) => {
       const inp = (key, ph, step) => `<input class="c10-meas" type="number" step="${step}" value="${m[key] === undefined || m[key] === null ? '' : m[key]}"
@@ -7858,7 +8560,7 @@ const App = (() => {
         <td>${inp('lceq', 'dBC', 0.1)}</td>
         <td>${inp('lpeak', 'dBC', 0.1)}</td>
         <td><button class="c10-rm-inline" onclick="App.onC10RemoveMisura('${fieldId}',${gi},${mi})" title="Rimuovi">✕</button></td>
-      </tr>`;
+      </tr>${_c10VuotiRiga(fieldId, gi, mi, m)}`;
     }).join('');
 
     return `<div class="c10-gruppo" id="c10-g-${fieldId}-${gi}">
@@ -8009,6 +8711,8 @@ const App = (() => {
     if (!m) return;
     m[key] = key === 'attrezzatura' ? value : (value === '' ? '' : parseFloat(value));
     if (typeof m[key] === 'number' && isNaN(m[key])) m[key] = '';
+    const _vn = document.getElementById(`c10-vn-${fieldId}-${gi}-${mi}`);
+    if (_vn) { const t = _c10VuotiTxt(m); _vn.hidden = !t; const sp = _vn.querySelector('span'); if (sp) sp.textContent = t; }
     saveChapterDraft();
     _c10UpdTot(fieldId, gi);
     _c10Calc(fieldId, gi);
@@ -8531,6 +9235,7 @@ const App = (() => {
         ${s.manuale ? `<span class="c6n-man-badge">Aggiunta dal back office</span>` : ''}
         <button type="button" class="c6n-group-tpl" onclick="App.cap6bRimuovi('${escAttr(_cap6bFieldId())}','${escAttr(s.id)}')">Elimina scheda</button>
       </header>
+      ${_cap6VuotiHtml(s)}
       <div class="c6n-group-body">
         <div class="c6n-grid">
           <label class="c6n-f c6n-wide"><span>Attività / descrizione</span>
@@ -8759,6 +9464,7 @@ const App = (() => {
         <button type="button" class="c6n-group-tpl" onclick="App.cap7Rimuovi('${escAttr(_cap7FieldId())}','${escAttr(s.id)}')">Elimina scheda</button>
       </header>
       <div class="c6n-group-body">
+        ${_cap6VuotiHtml(s)}
         ${q ? `<div class="c6n-m"><b>Valutazione tecnico:</b> ${escHtml(q)}</div>` : ''}
         ${_c7TempiHtml(s, i)}
         <div class="c6n-grid">
@@ -8991,21 +9697,21 @@ const App = (() => {
     const settoreOpts = C17_SETTORI.map(([k, label]) =>
       `<option value="${escHtml(k)}"${tipo === k ? ' selected' : ''}>${escHtml(label)}</option>`
     ).join('');
-    const badge = tipo
-      ? `<span class="c17-tpl-badge">📄 17_Agenti biologici_${escHtml(tipo)}.doc</span>`
-      : '';
+    const nomeSett = (C17_SETTORI.find(([k]) => k === tipo) || [])[1] || '';
+    const stato = tipo
+      ? `<div class="p-row" style="margin-top:12px"><div class="p-row__text">Settore scelto<span class="p-row__note">Il capitolo usa il modello dedicato a questo settore</span></div>
+          <div class="p-row__control"><span class="c17-tpl-badge">${ic('check', 13)} ${escHtml(nomeSett)}</span></div></div>`
+      : `<div class="vuoto-nota" style="margin-top:12px">${ic('alert', 13)} <span>Scegli il settore: senza, il capitolo non ha il modello su cui lavorare.</span></div>`;
     return `
     <div class="c17-editor">
-      <div class="c17-section">
-        <div class="p-h3 c17-section-hdr">Tipo di attività aziendale</div>
-        <div class="c17-section-body">
-          <select class="c17-settore-sel" data-searchable="1" onchange="App.onC17Settore('${fieldId}',this.value)">
-            <option value="">— Seleziona il settore di attività —</option>
-            ${settoreOpts}
-          </select>
-          ${badge}
-        </div>
-      </div>
+      ${_alertH('info', '', 'I rischi da agenti biologici dipendono dall’attività svolta. Scegli il settore dell’azienda: il capitolo viene compilato con il modello corrispondente.')}
+      ${_secOpen('green', 'flask', 'Tipo di attività aziendale', 'Il settore decide il testo del capitolo')}
+        <select class="c17-settore-sel" data-searchable="1" onchange="App.onC17Settore('${fieldId}',this.value)">
+          <option value="">— Seleziona il settore di attività —</option>
+          ${settoreOpts}
+        </select>
+        ${stato}
+      ${_secClose()}
     </div>`;
   }
 
@@ -9315,6 +10021,16 @@ const App = (() => {
     </div>`;
   }
 
+  const C11_VUOTI = [['awx', 'accelerazione X'], ['awy', 'accelerazione Y'], ['awz', 'accelerazione Z'], ['tempo_min', 'tempo di esposizione']];
+  function _c11VuotiTxt(a) {
+    return C11_VUOTI.filter(([k]) => a[k] === '' || a[k] === undefined || a[k] === null)
+      .map(([, et]) => `Il campo ${et} è stato lasciato vuoto: conteggiato come 0.`).join(' ');
+  }
+  function _c11VuotiRiga(idp, ai, a) {
+    const t = _c11VuotiTxt(a);
+    return `<tr id="${idp}-${ai}-vn"${t ? '' : ' hidden'} data-vn="1"><td colspan="9"><div class="vuoto-nota">${ic('alert', 13)} <span>${escHtml(t)}</span></div></td></tr>`;
+  }
+
   function _c11BloccoHtml(fieldId, gi, g, kind) {
     const hav = kind === 'hav';
     const atts = (hav ? g.hav_att : g.wbv_att) || [];
@@ -9332,7 +10048,7 @@ const App = (() => {
         <td class="c11-calc" id="${idp}-${ai}-v"></td>
         <td>${inp(ai, 'tempo_min', 'c11-meas-n', 'type="number" step="1" min="0"')}</td>
         <td><button class="c11-rm-inline" onclick="App.onC11RemoveAtt('${fieldId}',${gi},'${kind}',${ai})">✕</button></td>
-      </tr>`).join('');
+      </tr>${_c11VuotiRiga(idp, ai, atts[ai])}`).join('');
     const presRows = (hav ? C11_PRESC_HAV : C11_PRESC_WBV).map(([key, label]) => `
       <label class="c11-presc-row"><input type="checkbox" class="c11-presc-cb" ${pre[key] ? 'checked' : ''}
         onchange="App.onC11Presc('${fieldId}',${gi},'${kind}','${key}',this.checked)"><span>${escHtml(label)}</span></label>`).join('');
@@ -9403,6 +10119,8 @@ const App = (() => {
     const lst = (kind === 'hav' ? ed.gruppi[gi].hav_att : ed.gruppi[gi].wbv_att);
     if (!lst[ai]) return;
     lst[ai][key] = value;
+    const _vn = document.getElementById(`c11r-${fieldId}-${gi}-${kind}-${ai}-vn`);
+    if (_vn) { const t = _c11VuotiTxt(lst[ai]); _vn.hidden = !t; const sp = _vn.querySelector('span'); if (sp) sp.textContent = t; }
     _c11Post(fieldId, gi);
   }
   function onC11AddAtt(fieldId, gi, kind) {
@@ -9688,6 +10406,14 @@ const App = (() => {
     }));
   }
 
+  /* ── Campi lasciati vuoti: avviso direttamente sul campo ─────────────────── */
+  const VUOTO_TXT = 'Il campo è stato lasciato vuoto';
+  function _cap6VuotiHtml(s) {
+    return (s.vuoti || []).map(v => `<div class="vuoto-nota" style="margin:4px 0 8px">${ic('alert', 13)} Il campo ${escHtml(v.campo)} è stato lasciato vuoto: ${escHtml(v.uso)}</div>`).join('');
+  }
+  function _vuotoNotaHtml(extra) {
+    return `<div class="vuoto-nota">${ic('alert', 13)} ${VUOTO_TXT}${extra ? '. ' + escHtml(extra) : ''}</div>`;
+  }
   function _applyPendingFocus() {
     const pf = state.pendingFocus;
     if (!pf || String(pf.cap) !== String(state.currentChapter)) return;
@@ -9695,11 +10421,18 @@ const App = (() => {
     const cont = document.getElementById('manual-sections');
     if (!cont) return;
     document.getElementById('warn-focus')?.remove();
-    cont.insertAdjacentHTML('afterbegin', _alertH('warning', 'Da completare:',
+    document.getElementById('warn-float')?.remove();
+    // Avviso in sovraimpressione, vicino al punto da completare; «Ho capito» lo sposta in alto nel capitolo
+    state.warnPf = pf;
+    const _html = (conBtn) => _alertH('warning', 'Da completare:',
       `${escHtml(pf.msg || '')}`,
       `${pf.fix ? `<p class="p-alert__hint" style="margin-top:6px"><b>Come risolvere:</b> ${escHtml(pf.fix)}</p>` : ''}
-       <button type="button" class="p-btn p-btn--sm" style="margin-top:8px" onclick="document.getElementById('warn-focus').remove()">Ho capito</button>`,
-      'id="warn-focus"'));
+       ${conBtn}`,
+      conBtn ? 'id="warn-float-card"' : 'id="warn-focus"');
+    const _float = document.createElement('div');
+    _float.id = 'warn-float';
+    _float.innerHTML = _html(`<button type="button" class="p-btn p-btn--sm" style="margin-top:8px" onclick="App.warnFloatOk()">Ho capito</button>`);
+    document.body.appendChild(_float);
     // spazio da evidenziare: gruppo/locale indicato, altrimenti il campo, altrimenti l'intero capitolo
     let el = null;
     if (pf.campo === 'cap2_gruppi' && pf.idx !== null) el = document.getElementById(`cap2-g${pf.idx}`);
@@ -9716,6 +10449,43 @@ const App = (() => {
     } else {
       const w = document.getElementById('warn-focus'); if (w) { w.classList.add('warn-focus-target'); w.scrollIntoView({ block: 'start' }); }
     }
+    _warnFloatPlace(el);
+  }
+
+  let _warnFloatEl = null, _warnFloatCleanup = null;
+  function _warnFloatPlace(target) {
+    const f = document.getElementById('warn-float'); if (!f) return;
+    _warnFloatEl = target;
+    const place = () => {
+      const fl = document.getElementById('warn-float'); if (!fl) return;
+      const vh = window.innerHeight, h = fl.offsetHeight || 140;
+      let top = vh - h - 90;                       // senza bersaglio: in basso, sopra la barra dei pulsanti
+      if (_warnFloatEl && document.body.contains(_warnFloatEl)) {
+        const r = _warnFloatEl.getBoundingClientRect();
+        top = r.top + 56;                           // appena sotto la testata del punto da completare
+        if (r.bottom < 120 || r.top > vh - 120) top = Math.min(Math.max(r.top + 56, 90), vh - h - 90);
+        top = Math.max(90, Math.min(top, vh - h - 90));
+      }
+      fl.style.top = top + 'px';
+    };
+    place();
+    setTimeout(place, 450); setTimeout(place, 900);
+    const sc = () => place();
+    window.addEventListener('scroll', sc, true); window.addEventListener('resize', sc);
+    _warnFloatCleanup = () => { window.removeEventListener('scroll', sc, true); window.removeEventListener('resize', sc); };
+  }
+  function warnFloatOk() {
+    if (_warnFloatCleanup) { _warnFloatCleanup(); _warnFloatCleanup = null; }
+    document.getElementById('warn-float')?.remove();
+    const pf = state.warnPf; const cont = document.getElementById('manual-sections');
+    if (!pf || !cont) return;
+    document.getElementById('warn-focus')?.remove();
+    cont.insertAdjacentHTML('afterbegin', _alertH('warning', 'Da completare:',
+      `${escHtml(pf.msg || '')}`,
+      `${pf.fix ? `<p class="p-alert__hint" style="margin-top:6px"><b>Come risolvere:</b> ${escHtml(pf.fix)}</p>` : ''}
+       <button type="button" class="p-btn p-btn--sm" style="margin-top:8px" onclick="document.getElementById('warn-focus').remove()">Ho capito</button>`,
+      'id="warn-focus"'));
+    cont.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   function closeChecklist() {
@@ -10270,6 +11040,7 @@ const App = (() => {
         serbatoio: !!cap5.serbatoio,
         categoria_ce: !!cap5.categoria_ce,
         gestuali: !!cap5.gestuali,
+        seg_sez: cap5.seg_sez || undefined,
       };
     }
 
@@ -10358,9 +11129,11 @@ const App = (() => {
       // c3 (luoghi rientranti nell'allegato I DPR 151/2011) è DERIVABILE:
       // se almeno un'area rientra nel DPR, c3 = Sì (non si chiede all'utente)
       if (cap20.aree.some(a => a.dpr_rientra === 'rientra')) cap20.piano_emergenza.c3 = true;
-      cap20.piano_emergenza.necessario =
-        !!(cap20.piano_emergenza.c1 || cap20.piano_emergenza.c2 || cap20.piano_emergenza.c3);
+      if (!cap20.piano_emergenza.manuale)
+        cap20.piano_emergenza.necessario =
+          !!(cap20.piano_emergenza.c1 || cap20.piano_emergenza.c2 || cap20.piano_emergenza.c3);
       if (!cap20.livello_formazione) cap20.livello_formazione = '1';
+      if (!Array.isArray(cap20.livelli_formazione) || !cap20.livelli_formazione.length) cap20.livelli_formazione = [String(cap20.livello_formazione)];
       if (!cap20.idoneita_tecnica) cap20.idoneita_tecnica = 'non_necessaria';
       if (cap20.has_cantieri === undefined) cap20.has_cantieri = false;
       data['cap20_editor'] = cap20;
@@ -11125,11 +11898,11 @@ const App = (() => {
     toggleCap3Locale, onCap3FieldChange, onCap3RischioChange, onCap3PresenteToggle,
     onCap3AddManual, onCap3AddLocale, onCap3RemoveLocale,
     // Cap4 editor
-    onCap4Change, onCap4AttrChange, onCap4AttrInclude, onCap4Ispezione,
+    onCap4Change, onCap4Imp, onCap4AttrChange, onCap4AttrInclude, onCap4Ispezione,
     onCap4AttrFilter, onCap4AttrShowIncl, onCap4AttrAdd, onCap4AttrRemove,
     onCap4ProcUse, onCap4ProcSearch, onCap4ProcPick, onCap4ProcAllSuggested,
     // Cap5 editor
-    onCap5Toggle,
+    warnFloatOk, onCap5Toggle, onCap5Sez, onCap5Cartello, onCap5CartTutti, onCap5Extra, onCap5Aggiungi,
     // Cap1 turno picker
     onTurnoChange, onTurniSemplice,
     // Cap8 editor
@@ -11143,7 +11916,7 @@ const App = (() => {
     onCap0DataEmissione,
     onCap0SuperG,
     openChecklist, closeChecklist, saveChecklist, toggleClientWarn, showClientWarn, toggleChecklistWarn, gotoChecklistField,
-    onCap20PE, onCap20LF, onCap20Global, onCap20Strategia,
+    onCap20AddArea, onCap20DupArea, onCap20DelArea, onCap20PE, onCap20PEOvr, onCap20StratField, onCap20StratAdeg, onCap20LF, onCap20Global, onCap20Strategia,
     onCap20DprSearch, onCap20DprSelect, onCap20DprBlur,
     toggleC20Area,
     // Cap6 editor

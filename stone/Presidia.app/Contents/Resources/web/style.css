@@ -4599,3 +4599,87 @@ button.cap14-sr-item { display: block; width: 100%; text-align: left; border: 0;
 /* Sotto-sezioni A–E dentro l'Area omogenea: staccate dalla barra dell'area (non si confondono) */
 .c20-area .c20-section.sec { margin: 0 16px 16px; border: 1px solid var(--gray-200); border-left: 4px solid var(--sec-c); border-radius: var(--radius-md); }
 .c20-area .c20-section.sec:first-of-type { margin-top: 4px; }
+
+/* Cap5 — catalogo cartelli con foto */
+.cap5-cart-bar { display: flex; gap: 8px; margin-bottom: 10px; }
+.cap5-cart-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.cap5-cart { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  padding: 10px 8px 8px; border: 1.5px solid var(--gray-200, #e5e7eb); border-radius: 10px; cursor: pointer; background: transparent;
+  opacity: .55; text-align: center; font-size: 12px; }
+.cap5-cart.is-on { opacity: 1; border-color: var(--navy, #103D5E); }
+.cap5-cart input { position: absolute; top: 6px; left: 6px; }
+.cap5-cart img { max-width: 100%; max-height: 70px; object-fit: contain; }
+.cap5-cart em { font-size: 11px; color: var(--gray-500); font-style: normal; }
+
+/* Campo lasciato vuoto: avviso sul campo */
+.vuoto-nota { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-warning, #92400e); margin-top: 4px; }
+.field-wrap.is-vuoto .field-input { border-color: var(--border-warning, #d9a441); }
+
+/* Testata scheda (Cap6/6B/7): nome gruppo su una riga, pulsante a destra, fase/descrizione a capo senza tagli */
+.c6n-group-hdr { flex-wrap: wrap; row-gap: 8px; }
+.c6n-group-hdr .c6n-group-nome { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.c6n-group-hdr .c6n-man-badge { margin-left: 0; }
+.c6n-group-hdr .c6n-group-tpl { order: 2; margin-left: auto; flex: 0 0 auto; white-space: nowrap; }
+.c6n-group-hdr .c6n-group-badge { order: 3; flex: 1 1 100%; white-space: normal; border-radius: 12px; line-height: 1.35; }
+
+/* Striscia laterale navy: indica fin dove arriva l'area di competenza del gruppo omogeneo (come nel Cap20) */
+.cap2-accordion, .c6n-group, .c6-gruppo, .c10-gruppo, .c11-gruppo, .cap14-group { border-left: 5px solid var(--blue-800); }
+
+/* Avviso «Da completare» in sovraimpressione vicino al punto da correggere */
+#warn-float { position: fixed; left: 50%; transform: translateX(-50%); width: min(640px, calc(100vw - 160px)); z-index: 900;
+  filter: drop-shadow(0 12px 28px rgba(16,61,94,.28)); animation: warnFloatIn .25s ease-out; }
+#warn-float .p-alert { margin: 0; border-width: 2px; }
+@keyframes warnFloatIn { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* Cap20: strategia antincendio specifica dell'area (solo rischio basso) */
+.c20-strat-vuoto { min-height: 180px; margin: 4px 16px 16px; border: 1.5px dashed var(--gray-300, #cbd5e1); border-radius: var(--radius-md);
+  background: #fff; display: flex; align-items: center; justify-content: center; color: var(--gray-500, #94a3b8); font-size: 12.5px; text-align: center; padding: 16px; }
+.c20-strat-chiusa { margin: 4px 16px 16px; padding: 10px 14px; border-radius: var(--radius-md); background: var(--gray-100, #f1f5f9);
+  color: var(--gray-600, #475569); font-size: 12.5px; display: flex; gap: 8px; align-items: flex-start; }
+
+/* Cap20: azioni sull'area (duplica / elimina) e gestione emergenza con striscia laterale */
+.c20-area-acts { margin-left: auto; display: inline-flex; gap: 6px; }
+.c20-area-acts + .c20-toggle-icon { margin-left: 4px; }
+.c20-area-act { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px; cursor: pointer;
+  border: 1px solid rgba(255,255,255,.45); background: rgba(255,255,255,.14); color: #fff; }
+.c20-area-act:hover { background: rgba(255,255,255,.3); }
+.c20-area-act--del:hover { background: #C0463B; border-color: #C0463B; }
+.c20-global { border-left: 5px solid var(--blue-800); }
+.c20-global-title { display: flex; align-items: center; gap: 8px; }
+.c20-global .c20-section.sec { margin: 16px 16px 0; border: 1px solid var(--gray-200); border-left: 4px solid var(--sec-c); border-radius: var(--radius-md); }
+.c20-global .c20-section.sec:last-of-type { margin-bottom: 16px; }
+.c20-pe-ovr { margin-left: 14px; display: inline-block; vertical-align: middle; }
+
+/* Cap20 — strategia antincendio dell'area */
+.c20-sv-wrap { padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 14px; }
+.c20-sv-sum { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--gray-600); background: var(--gray-50, #f6f7f9); border-radius: 8px; padding: 8px 12px; }
+.c20-sv-sum span { flex: 1; }
+.c20-sv-cnt { color: var(--blue-800); white-space: nowrap; }
+.c20-sv-blk { border: 1px solid var(--gray-200); border-radius: var(--radius-md); overflow: hidden; }
+.c20-sv-blk__hd { background: var(--gray-100, #eef0f3); padding: 8px 14px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.c20-sv-blk__hd span { font-size: 11.5px; color: var(--gray-600); }
+.c20-sv { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--gray-200); }
+.c20-sv__txt { font-size: 13px; line-height: 1.35; }
+.c20-sv__ctl { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.c20-sv__num { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--gray-600); }
+.c20-sv__num input { width: 64px; height: 30px; border: 1px solid var(--gray-300, #d0d5dd); border-radius: 6px; padding: 0 6px; }
+.c20-sv__int { grid-column: 1 / -1; }
+.c20-adeg { display: inline-flex; align-items: center; gap: 9px; height: 36px; padding: 0 14px 0 10px; border-radius: 999px; cursor: pointer; font-size: 12.5px; font-weight: 500;
+  border: 1.5px solid var(--gray-300, #d0d5dd); background: #fff; color: var(--gray-600); transition: background .15s, border-color .15s, color .15s, box-shadow .15s; }
+.c20-adeg:hover { border-color: #E0A526; background: #FFF8E8; color: #7A4B00; }
+.c20-adeg.on { background: #FDECC8; border-color: #E0A526; color: #7A4B00; font-weight: 700; box-shadow: 0 1px 4px rgba(224,165,38,.35); }
+.c20-adeg:focus-visible { outline: 2px solid var(--blue-800); outline-offset: 2px; }
+.c20-adeg__box { width: 18px; height: 18px; border: 1.5px solid var(--gray-400, #98a2b3); border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; background: #fff; }
+.c20-adeg.on .c20-adeg__box { background: var(--blue-800); border-color: var(--blue-800); color: #fff; }
+
+.c20-adeg__box svg { opacity: 0; transform: scale(.6); transition: opacity .12s, transform .12s; }
+.c20-adeg.on .c20-adeg__box { background: #E0A526; border-color: #E0A526; color: #fff; }
+.c20-adeg.on .c20-adeg__box svg { opacity: 1; transform: none; }
+.c20-adeg__box { width: 20px; height: 20px; border-radius: 50%; }
+
+/* Cap20 — «Adeguamento necessario»: un solo pulsante, tutto blu quando selezionato */
+.c20-adeg { gap: 0; height: 36px; padding: 0 18px; border-radius: 10px; font-size: 13px; font-weight: 600;
+  border: 1.5px solid var(--blue-800); background: #fff; color: var(--blue-800); box-shadow: none; }
+.c20-adeg:hover { background: #EAF1F8; border-color: var(--blue-800); color: var(--blue-800); }
+.c20-adeg.on { background: var(--blue-800); border-color: var(--blue-800); color: #fff; box-shadow: 0 2px 6px rgba(16,61,94,.3); }
+.c20-adeg.on:hover { background: var(--blue-800); color: #fff; }
